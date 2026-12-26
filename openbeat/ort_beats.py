@@ -1,9 +1,37 @@
-"""Optional CPU runtime for the OpenBeat export of Beat This! small0."""
+"""Optional CPU and CUDA runtime for the OpenBeat export of Beat This! small0."""
 
 import base64
 import math
 
 import numpy as np
+
+
+CUDA = "CUDAExecutionProvider"
+CPU = "CPUExecutionProvider"
+
+
+def _open_session(ort, path, options, device):
+    """Use native ORT providers. Only auto may silently use a CPU session."""
+    if device not in ("cpu", "cuda", "auto"):
+        raise ValueError(f"Unknown inference device: {device}")
+    use_cuda = device != "cpu" and CUDA in ort.get_available_providers()
+    if use_cuda:
+        try:
+            session = ort.InferenceSession(path, options, providers=[CUDA, CPU])
+        except Exception:
+            if device == "cuda":
+                raise
+        else:
+            if CUDA in session.get_providers():
+                if device == "cuda":
+                    session.disable_fallback()
+                return session
+    if device == "cuda":
+        raise RuntimeError(
+            "CUDA is unavailable. Install onnxruntime-gpu with compatible NVIDIA "
+            "drivers, CUDA and cuDNN, or use --device cpu."
+        )
+    return ort.InferenceSession(path, options, providers=[CPU])
 
 
 def _peaks(logits):
@@ -23,9 +51,9 @@ def _peaks(logits):
 
 
 class OrtBeats:
-    """One CPU session reusable across mono clips, with bounded FFT and attention windows."""
+    """One inference session reusable across mono clips, with bounded FFT and attention windows."""
 
-    def __init__(self, model_path, threads=2, chunk_size=800):
+    def __init__(self, model_path, threads=2, chunk_size=800, *, device="cpu"):
         if not 1 <= threads <= 256 or not 1 <= chunk_size <= 1488:
             raise ValueError("Expected 1–256 threads and 1–1488 usable frames")
         import onnxruntime as ort
@@ -33,9 +61,8 @@ class OrtBeats:
         options = ort.SessionOptions()
         options.intra_op_num_threads = threads
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-        self.session = ort.InferenceSession(
-            str(model_path), options, providers=["CPUExecutionProvider"]
-        )
+        self.session = _open_session(ort, str(model_path), options, device)
+        self.device = "cuda" if CUDA in self.session.get_providers() else "cpu"
         self.chunk_size = chunk_size
         encoded = self.session.get_modelmeta().custom_metadata_map.get("openbeat_mel")
         if not encoded:

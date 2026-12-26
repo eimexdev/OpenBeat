@@ -17,7 +17,7 @@ export PYTHONPATH=. OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=2
 uv pip install torch==2.16.0+cpu torchaudio==2.11.1+cpu --index-url https://download.pytorch.org/whl/cpu
 uv pip install beat-this==1.1.0 onnxruntime==1.32.0 onnx==1.24.0 numpy==2.5.5 scipy==1.18.1 soxr==1.2.0 rotary-embedding-torch==0.9.2
 python benchmarks/onnx/export_model.py .venv/small0.onnx
-python -m unittest discover -s benchmarks/onnx
+python -m unittest discover -s tests -p test_ort_runtime.py
 for mode in parity torch ort; do
   python benchmarks/onnx/compare.py "$mode" .venv/small0.onnx
 done
