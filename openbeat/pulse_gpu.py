@@ -9,8 +9,9 @@ from openbeat.analysis import AudioInputError
 
 
 def _flux(xp, frames, window, split):
-    spectrum = xp.fft.rfft(frames * window, axis=-1)
-    mag = xp.log1p(xp.abs(spectrum) * 10.0)
+    # Release the complex spectrum before allocating the log and difference arrays.
+    mag = xp.abs(xp.fft.rfft(frames * window, axis=-1))
+    mag = xp.log1p(mag * 10.0)
     diff = xp.maximum(mag[2:] - mag[:-2], 0.0)
     return xp.stack([diff[:, :split].mean(axis=1), diff.mean(axis=1)])
 
@@ -41,6 +42,7 @@ def _cuda():
     def compute(samples, window, hop, split):
         data = cp.asarray(samples)
         count = 1 + (len(samples) - len(window)) // hop
+        # CuPy takes strides in bytes. MLX above takes them in elements.
         frames = cp.lib.stride_tricks.as_strided(
             data,
             shape=(count, len(window)),

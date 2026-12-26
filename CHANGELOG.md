@@ -4,6 +4,8 @@ All notable OpenBeat changes should be summarized here for users. GitHub Release
 
 ## Unreleased
 
+- Source CLI users can accelerate Pulse on Apple silicon with Metal or on NVIDIA GPUs with CUDA. Use `--device metal` or `--device cuda` with the matching optional package. Pulse defaults to CPU for fast startup on single files.
+
 - Pulse now detects beats in short overlapping blocks for all Resolve actions and CLI commands. Raw Beats follow local timing. Quantized actions still use a single fitted grid. Reanalysis can change marker positions.
 - The CLI supports multiple inputs with `--also`, the previous detector with `--engine classic` and optional neural analysis with CPU or NVIDIA CUDA in source installs.
 - macOS installs the runtime libraries alongside the executable, avoiding repeated extraction when Resolve runs an action.

@@ -1,6 +1,6 @@
 # OpenBeat engine comparison
 
-**Pulse is the default.** It gave the best combination of CPU time, peak memory and marker accuracy on the material we tested. Neural scored highest on short loops and supports optional [NVIDIA acceleration](../onnx/README.md#nvidia-verification). Classic retains the previous Librosa algorithm. See [CLI usage](../../docs/development.md#beat-detection) and [interactive results](results.html).
+**Pulse is the default.** See the separate [Pulse Metal and CUDA measurements](gpu.md) for GPU throughput and startup costs. It gave the best combination of CPU time, peak memory and marker accuracy on the material we tested. Neural scored highest on short loops and supports optional [NVIDIA acceleration](../onnx/README.md#nvidia-verification). Classic retains the previous Librosa algorithm. See [CLI usage](../../docs/development.md#beat-detection) and [interactive results](results.html).
 
 ## Real recordings
 

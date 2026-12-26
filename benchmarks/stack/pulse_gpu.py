@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ import numpy as np
 import soundfile as sf
 
 from openbeat import pulse
-from openbeat.engines import Detector, SR
+from openbeat.engines import SR, Detector
 from openbeat.pulse_gpu import get_backend
 from openbeat.streaming import iter_audio
 
@@ -37,12 +38,12 @@ def compare(cpu, gpu):
     np.testing.assert_allclose(cpu, gpu, rtol=0, atol=1 / SR)
 
 
-def fresh(path, gpu, repeat):
+def fresh(path, gpu, repeat, others=()):
     devices = ["cpu", gpu]
     results = {}
     times = {key: [] for key in devices}
     for i in range(repeat):
-        for device in devices[:: (-1 if i % 2 else 1)]:
+        for device in devices if i % 2 == 0 else reversed(devices):
             with tempfile.TemporaryDirectory() as tmp:
                 env = dict(os.environ, HOME=tmp, LOCALAPPDATA=tmp, XDG_CACHE_HOME=tmp)
                 cmd = [
@@ -55,18 +56,27 @@ def fresh(path, gpu, repeat):
                     "--device",
                     device,
                 ]
+                for extra in others:
+                    cmd.extend(["--also", str(extra)])
                 start = perf_counter()
                 output = subprocess.check_output(cmd, env=env)
                 times[device].append(perf_counter() - start)
                 result = json.loads(output)
-                assert results.setdefault(device, result) == result
+                batch = result if others else [result]
+                assert len({r["audio_path"] for r in batch}) == 1 + len(others)
+                assert results.setdefault(device, batch) == batch
     print(
-        path.name,
+        f"{1 + len(others)} x {path.name}",
         "fresh CLI (s)",
         {d: [round(v, 4) for v in vs] for d, vs in times.items()},
     )
     for key in ("raw_beats", "quantized_beats"):
-        compare(results["cpu"][key], results[gpu][key])
+        cpu = [v for rec in results["cpu"] for v in rec[key]]
+        accelerated = [v for rec in results[gpu] for v in rec[key]]
+        assert [len(rec[key]) for rec in results["cpu"]] == [
+            len(rec[key]) for rec in results[gpu]
+        ]
+        compare(cpu, accelerated)
 
 
 def warm(x, gpu):
@@ -104,15 +114,40 @@ def main():
     p.add_argument("--audio", type=Path)
     p.add_argument("--lengths", nargs="+", type=int, default=[180, 600])
     p.add_argument("--repeat", type=int, default=3)
+    p.add_argument(
+        "--batch",
+        type=int,
+        default=1,
+        help="Also analyze this many distinct paths to the --audio file",
+    )
     args = p.parse_args()
+    if args.batch < 1 or args.repeat < 1 or min(args.lengths) < 3:
+        p.error(
+            "Use positive repeat and batch counts and lengths of at least three seconds"
+        )
+    if args.batch > 1 and not args.audio:
+        p.error("--batch requires --audio")
     with tempfile.TemporaryDirectory() as tmp:
+        # Preserve compiled CUDA kernels between fresh CLI processes.
+        os.environ.setdefault("CUPY_CACHE_DIR", str(Path(tmp) / "cupy"))
         for seconds in args.lengths:
             path = Path(tmp) / f"{seconds}.wav"
             fixture(path, seconds)
             fresh(path, args.device, args.repeat)
         if args.audio:
             fresh(args.audio, args.device, args.repeat)
-        for path in [path, *([args.audio] if args.audio else [])]:
+            if args.batch > 1:
+                others = []
+                for i in range(1, args.batch):
+                    target = Path(tmp) / f"copy-{i}{args.audio.suffix}"
+                    try:
+                        target.hardlink_to(args.audio.resolve())
+                    except OSError:
+                        shutil.copyfile(args.audio, target)
+                    others.append(target)
+                fresh(args.audio, args.device, args.repeat, others)
+        paths = [path, args.audio] if args.audio else [path]
+        for path in paths:
             print(path.name, "first 45 seconds")
             warm(next(iter_audio(path, 45)), args.device)
 

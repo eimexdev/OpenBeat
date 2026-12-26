@@ -74,9 +74,8 @@ def pyinstaller_binary(
     cmd.append("--console")
     if hide_console:
         cmd.extend(["--hide-console", "hide-early"])
-    # Model experiments may be installed in a developer's build environment.
-    # The distributed runtime ships Pulse and classic, with no optional model stack.
-    for module in ("onnxruntime", "onnx", "torch", "torchaudio", "beat_this"):
+    # Keep optional GPU and neural runtimes out of the offline CPU installers.
+    for module in ("onnxruntime", "onnx", "torch", "torchaudio", "beat_this", "cupy", "mlx"):
         cmd.extend(["--exclude-module", module])
     cmd.append(str(entry_script))
     run(cmd)

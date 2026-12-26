@@ -207,7 +207,7 @@ class BuildInstallerTests(unittest.TestCase):
         self.assertNotIn("--windowed", command)
         self.assertEqual(command[command.index("--hide-console") + 1], "hide-early")
         excluded = {command[i + 1] for i, flag in enumerate(command) if flag == "--exclude-module"}
-        self.assertTrue({"torch", "onnxruntime", "beat_this"}.issubset(excluded))
+        self.assertTrue({"torch", "onnxruntime", "beat_this", "cupy", "mlx"}.issubset(excluded))
         self.assertNotIn("--onefile", command)
         self.assertEqual(result.name, "openbeat.exe")
 

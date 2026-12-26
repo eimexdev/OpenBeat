@@ -82,9 +82,8 @@ class Detector:
         ):
             raise AudioInputError(f"Unsupported device for {engine}: {device}")
         if engine == "pulse" and device == "cpu":
-            device = (
-                "auto"  # Pulse auto and cpu share the same implementation and cache.
-            )
+            # Preserve the existing CPU cache when the device is set explicitly.
+            device = "auto"
         self.engine = engine
         self.device = device
         self.model = Path(model).expanduser() if model else None

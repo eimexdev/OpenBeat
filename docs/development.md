@@ -24,7 +24,32 @@ openbeat analyze --audio song.wav --format lua --output analysis.lua
 openbeat click-track --audio song.wav --mode raw --output clicks.wav
 ```
 
-For automation, check the exit status before reading stdout. An invalid input aborts the batch and sends a diagnostic to stderr. Batch output is JSON only. The CLI refuses to overwrite any source or model. Cache entries are separate for each engine and requested device. Neural keys include a digest of the model.
+For automation, check the exit status before reading stdout. An invalid input aborts the batch and sends a diagnostic to stderr. Batch output is JSON only. The CLI refuses to overwrite any source or model. Cache entries separate engines and GPU backends. Pulse uses the same cache for auto and CPU. Neural keys include a digest of the model.
+
+### Pulse on Metal or CUDA
+
+Use the Python CLI in a virtual environment from the repository root. Choose the extra for your machine. These GPU packages are optional and excluded from the Resolve installers.
+
+On Apple silicon with Metal
+
+```sh
+python -m pip install '.[pulse-metal]'
+openbeat analyze --device metal --audio first.wav --also second.wav --output batch.json
+```
+
+On an NVIDIA GPU with a CUDA 13 compatible driver
+
+```sh
+python -m pip install '.[pulse-cuda]'
+openbeat analyze --device cuda --audio first.wav --also second.wav --output batch.json
+openbeat click-track --device cuda --audio first.wav --mode raw --output clicks.wav
+```
+
+Both commands default to Pulse. The `pulse-cuda` extra installs CuPy and CUDA libraries. The separate `cuda` extra below is for neural inference. Pulse requires no model.
+
+The GPU computes the frequency spectra and the bass and broadband onset curves. Audio decoding, tempo estimation and marker placement stay on the CPU. Cache hits skip analysis. Isolated click trains can use a CPU shortcut without an FFT. If a requested GPU cannot initialize for analysis, the CLI reports an error. Use `--device cpu` to switch back.
+
+Pulse keeps `--device auto` on CPU because launching a GPU runtime for a single short clip can take longer than analyzing it. For long jobs, pass multiple files via `--also` to share initialization. See [GPU timings and memory use](../benchmarks/stack/gpu.md), including an optional CuPy setting tested on Windows.
 
 ### Optional neural CLI
 
@@ -35,7 +60,7 @@ openbeat analyze --engine neural --model small0.onnx --device auto --audio song.
 openbeat click-track --engine neural --model small0.onnx --device cuda --audio song.wav --mode raw --output clicks.wav
 ```
 
-`auto` tries CUDA when available and allows CPU fallback. `cpu` forces CPU inference. `cuda` requires a CUDA session for inference and fails if the provider cannot initialize. A cache hit can skip inference altogether. Only the neural model uses CUDA. Audio decoding, Pulse, alignment and click rendering stay on the CPU. Batch files with `--also` to share model startup. See [measurements and limitations](../benchmarks/stack/README.md).
+`auto` tries CUDA when available and allows CPU fallback. `cpu` forces CPU inference. `cuda` requires a CUDA session for inference and fails if the provider cannot initialize. A cache hit can skip inference altogether. For neural analysis the GPU runs the model. Decoding, alignment and click rendering stay on the CPU. Batch files with `--also` to share model startup. See [measurements and limitations](../benchmarks/stack/README.md).
 
 ## What The Source Installer Does
 
