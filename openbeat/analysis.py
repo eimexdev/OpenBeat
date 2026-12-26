@@ -6,6 +6,7 @@ import math
 import os
 import platform
 import tempfile
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -84,40 +85,37 @@ class _TimelineWriter:
 
     def __init__(self, source_sr: int, target_sr: int) -> None:
         self.source_sr, self.target_sr = source_sr, target_sr
-        self.chunks: list[np.ndarray] = []
         self.written = 0  # Samples at the analysis rate.
         self.stream: soxr.ResampleStream | None = None
 
-    def _append(self, samples: np.ndarray) -> None:
-        if samples.size:
-            self.chunks.append(samples)
-            self.written += samples.size
-
-    def _flush(self) -> None:
+    def flush(self) -> Iterator[np.ndarray]:
         if self.stream is not None:
-            self._append(self.stream.resample_chunk(np.zeros(0, dtype=np.float32), last=True))
+            tail = self.stream.resample_chunk(np.empty(0, dtype=np.float32), last=True)
             self.stream = None
+            if tail.size:
+                self.written += tail.size
+                yield tail
 
-    def skip_to(self, source_position: int) -> None:
-        """Ends the current run of audio and pads with silence up to source_position."""
-        self._flush()
+    def skip_to(self, source_position: int) -> Iterator[np.ndarray]:
+        """Finish a run and pad the gap without allocating the entire silence."""
+        yield from self.flush()
         target = round(source_position * self.target_sr / self.source_sr)
-        self._append(np.zeros(max(0, target - self.written), dtype=np.float32))
+        while self.written < target:
+            count = min(target - self.written, self.target_sr)
+            self.written += count
+            yield np.zeros(count, dtype=np.float32)
 
-    def write(self, samples: np.ndarray) -> None:
-        if self.source_sr == self.target_sr:
-            self._append(samples)
-            return
-        if self.stream is None:
-            self.stream = soxr.ResampleStream(self.source_sr, self.target_sr, 1, dtype="float32", quality="HQ")
-        self._append(self.stream.resample_chunk(samples))
-
-    def signal(self) -> np.ndarray:
-        self._flush()
-        return np.concatenate(self.chunks) if self.chunks else np.zeros(0, dtype=np.float32)
+    def write(self, samples: np.ndarray) -> Iterator[np.ndarray]:
+        if self.source_sr != self.target_sr:
+            if self.stream is None:
+                self.stream = soxr.ResampleStream(self.source_sr, self.target_sr, 1, dtype="float32", quality="HQ")
+            samples = self.stream.resample_chunk(samples)
+        if samples.size:
+            self.written += samples.size
+            yield samples
 
 
-def _read_with_ffmpeg(audio_path: str, target_sr: int) -> np.ndarray:
+def _iter_ffmpeg(audio_path: str, target_sr: int) -> Iterator[np.ndarray]:
     """Decode the first audio track to mono at target_sr, placing each frame at its timestamp.
 
     Beat times are offsets into the source file, so audio that starts after the file's
@@ -149,18 +147,21 @@ def _read_with_ffmpeg(audio_path: str, target_sr: int) -> np.ndarray:
                     offset = round((frame.time - origin) * sr) - position
                     if offset > tolerance and position + offset <= limit:
                         position += offset
-                        writer.skip_to(position)
+                        yield from writer.skip_to(position)
                     elif offset < -tolerance:
                         # Overlaps earlier audio, or is preroll before the file starts.
                         samples = samples[-offset:]
-                writer.write(samples)
+                yield from writer.write(samples)
                 position += len(samples)
         except av.FFmpegError as exc:
             raise _cannot_read(audio_path, "the audio track is damaged.") from exc
-        signal = writer.signal()
-        if not signal.size:
+        yield from writer.flush()
+        if not writer.written:
             raise AudioInputError(f"No audio samples found in {audio_path}")
-        return signal
+
+
+def _read_with_ffmpeg(audio_path: str, target_sr: int) -> np.ndarray:
+    return np.concatenate(list(_iter_ffmpeg(audio_path, target_sr)))
 
 
 def load_audio(audio_path: str, target_sr: int) -> tuple[np.ndarray, int]:
