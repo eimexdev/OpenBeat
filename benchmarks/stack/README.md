@@ -44,6 +44,22 @@ A separate generated 120 BPM decay test measured longer inputs. Each row uses on
 
 Pulse found 3,600 events on the 30-minute test with the expected four beats in every two-second boundary check. The delivered app also incurs packaging and Resolve overhead. A separate Linux PyInstaller directory build used 89 MiB and 0.41 s on the full 197.93 s of 2198. Its cache hit took 0.30 s.
 
+## Mac startup and packaging
+
+An 11-core M3 Pro with 18 GiB RAM, macOS 27.2 and native Python 3.11.15 ran the same generated stereo fixture with the pinned build requirements. Processes ran sequentially at nice +10 with single-thread limits while the Mac had other work running. One-minute load averages were 3.16 at the beginning and 3.38 at the end. Memory pressure stayed normal. Treat first-launch and single-run times as observations on that machine.
+
+| Mac runtime | First help | Repeat help | 180 s miss | Cache hit |
+|---|---:|---:|---:|---:|
+| Self-extracting executable | 12.28 s | 3.39 s | 5.54 s | 4.82 s |
+| Directory build | 4.13 s | 0.21 s | 0.40 s | 0.19 s |
+| Staged directory build | 2.45 s | 0.19 s | 0.40 s | 0.19 s |
+
+The staged 180 s analysis peaked at 84.6 MiB. The source Pulse CLI took 0.30, 0.28 and 0.28 s for three misses. At 600 s it took 0.66 s, peaked at 73.6 MiB and found all 1,200 events. Classic took 18.89 s for the first 180 s run with cold JIT compilation, then 1.86 s with compiled code cached. All Pulse builds produced identical JSON. [Individual observations](macos.csv).
+
+The directory runtime keeps dependencies unpacked between actions. Archive transfer preserved 21 internal links. Packaging materialized regular files and verified 600 manifest entries. The unsigned arm64 package expanded to 602 verified files including both manifests. These tests ran the staged executable outside Resolve. CI also runs a staged smoke test on both architectures and installs the combined package on Apple silicon.
+
+To time a Mac build from a virtual environment with OpenBeat installed, run `python benchmarks/stack/verify.py pulse --binary dist/openbeat/openbeat`. Omit `--binary` to measure the Python CLI. Time first launch separately with `/usr/bin/time -l dist/openbeat/openbeat --help`.
+
 ## Implementation choices
 
 - Pulse and Neural stream mono float32 at 22,050 Hz. SoundFile handles uncompressed audio and several other formats. PyAV preserves decoder state for MP3 and places video audio on the media timeline. The engines own 45-second blocks with two seconds of neighboring audio on each side. A tail under two seconds joins its predecessor. We suppress duplicates within 120 ms and predictions surrounded by digital silence. Signal memory stays bounded. Marker lists and JSON grow with duration.

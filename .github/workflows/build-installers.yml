@@ -134,8 +134,16 @@ jobs:
             exit 1
           fi
 
-      - name: Verify bundled runtime with real audio
-        run: python scripts/smoke_test_runtime.py dist/openbeat/openbeat
+      - name: Verify staged runtime with real audio
+        run: |
+          python - <<'PYTHON'
+          from pathlib import Path
+          from scripts.build_installers import build_payload, restrict_modes
+          stage = Path("dist/staged")
+          build_payload(stage, Path("dist/openbeat/openbeat"), "macos")
+          restrict_modes(stage)
+          PYTHON
+          python scripts/smoke_test_runtime.py dist/staged/Modules/OpenBeat/bin/openbeat
 
       # GitHub artifact zips do not preserve library symlinks and executable modes.
       - name: Pack the complete runtime
