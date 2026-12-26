@@ -1,0 +1,5 @@
+Package {
+    name: "openbeat"
+    version: "0.1.0"
+    entry: "openbeat.main"
+}

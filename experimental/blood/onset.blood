@@ -1,0 +1,172 @@
+namespace openbeat
+
+/// Pulse's 22,050 Hz onset curves. Keep only the current Hann frame and
+/// two previous spectra, independent of track length.
+pub fn onset(x: [f32]) -> (Vec<f64>, Vec<f64>) {
+    if x.len() < 1024 { return ([], []) }
+    let frames = (x.len() - 512) / 256 + 1
+    let bass: Vec<f64> = Vec.filled(frames - 2, 0.0)
+    let full: Vec<f64> = Vec.filled(frames - 2, 0.0)
+    let window: Vec<f32> = Vec.filled(512, 0.0)
+    for i in 0..512 {
+        let angle = 2.0 * std.f64.PI * i.to_f64() / 511.0
+        window[i] = (0.5 - 0.5 * angle.cos()).to_f32()
+    }
+    let cosine: Vec<f64> = Vec.filled(384, 0.0)
+    let sine: Vec<f64> = Vec.filled(384, 0.0)
+    for k in 0..384 {
+        let angle = std.f64.PI * k.to_f64() / 256.0
+        cosine[k] = angle.cos()
+        sine[k] = angle.sin()
+    }
+    let order: Vec<u64> = Vec.filled(64, 0)
+    for i in 1..64 {
+        order[i] = order[i / 2] / 2 + (i % 2) * 64
+    }
+    let re: Vec<f64> = Vec.filled(256, 0.0)
+    let im: Vec<f64> = Vec.filled(256, 0.0)
+    let history: Vec<f64> = Vec.filled(514, 0.0)
+    // Split log(1 + x) into exponent, leading seven mantissa bits
+    // and a residual < 1/128, avoiding a full logarithm per bin.
+    let base: Vec<f64> = Vec.filled(128, 0.0)
+    let inv: Vec<f64> = Vec.filled(128, 0.0)
+    for i in 0..128 {
+        let m = 1.0 + i.to_f64() / 128.0
+        base[i] = m.ln()
+        inv[i] = 1.0 / m
+    }
+    let bass_sum: f64 = 0.0
+    let full_sum: f64 = 0.0
+    for t in 0..frames {
+        // Pack even and odd samples into one bit-reversed complex FFT.
+        // Fuse the first four-way butterfly into the Hann pass.
+        // Adjacent bit-reversed pairs are 256 samples apart.
+        for i in 0..64 {
+            let j = order[i]
+            let p = t * 256 + j
+            let ar = (x[p] * window[j]).to_f64()
+            let ai = (x[p + 1] * window[j + 1]).to_f64()
+            let br = (x[p + 128] * window[j + 128]).to_f64()
+            let bi = (x[p + 129] * window[j + 129]).to_f64()
+            let cr = (x[p + 256] * window[j + 256]).to_f64()
+            let ci = (x[p + 257] * window[j + 257]).to_f64()
+            let dr = (x[p + 384] * window[j + 384]).to_f64()
+            let di = (x[p + 385] * window[j + 385]).to_f64()
+            re[4 * i] = (ar + cr) + (br + dr)
+            im[4 * i] = (ai + ci) + (bi + di)
+            re[4 * i + 1] = (ar - cr) + (bi - di)
+            im[4 * i + 1] = (ai - ci) - (br - dr)
+            re[4 * i + 2] = (ar + cr) - (br + dr)
+            im[4 * i + 2] = (ai + ci) - (bi + di)
+            re[4 * i + 3] = (ar - cr) - (bi - di)
+            im[4 * i + 3] = (ai - ci) + (br - dr)
+        }
+        // Two radix-2 stages at a time. Inputs are bit-reversed, so
+        // the middle two quarters arrive in order 2, 1.
+        let width: u64 = 4
+        while width < 256 {
+            let step = 128 / width
+            let start: u64 = 0
+            while start < 256 {
+                for i in 0..width {
+                    let a = start + i
+                    let c = a + width
+                    let b = c + width
+                    let d = b + width
+                    let k = step * i
+                    let ar = re[a]
+                    let ai = im[a]
+                    let br = re[b] * cosine[k] + im[b] * sine[k]
+                    let bi = im[b] * cosine[k] - re[b] * sine[k]
+                    let cr = re[c] * cosine[2 * k] + im[c] * sine[2 * k]
+                    let ci = im[c] * cosine[2 * k] - re[c] * sine[2 * k]
+                    let dr = re[d] * cosine[3 * k] + im[d] * sine[3 * k]
+                    let di = im[d] * cosine[3 * k] - re[d] * sine[3 * k]
+                    re[a] = (ar + cr) + (br + dr)
+                    im[a] = (ai + ci) + (bi + di)
+                    re[b] = (ar + cr) - (br + dr)
+                    im[b] = (ai + ci) - (bi + di)
+                    re[c] = (ar - cr) + (bi - di)
+                    im[c] = (ai - ci) - (br - dr)
+                    re[d] = (ar - cr) - (bi - di)
+                    im[d] = (ai - ci) + (br - dr)
+                }
+                start += 4 * width
+            }
+            width *= 4
+        }
+        // Recover the real FFT using conjugate symmetry. Fold the factor
+        // of 1/2 from unpacking into the log compression gain of 10.
+        let low: f64 = 0.0
+        let total: f64 = 0.0
+        for k in 0..257 {
+            let a = k % 256
+            let b = (256 - k) % 256
+            let odd_r = im[a] + im[b]
+            let odd_i = re[b] - re[a]
+            let r = re[a] + re[b] + cosine[k] * odd_r + sine[k] * odd_i
+            let v = im[a] - im[b] + cosine[k] * odd_i - sine[k] * odd_r
+            // The log1p remainder is bounded by (1/128)^6 / 6.
+            let bits = (1.0 + 5.0 * (r * r + v * v).sqrt()).to_bits()
+            let e = (bits >> 52) - 1023
+            let m = std.f64.from_bits(bits - (e << 52))
+            let i = (bits >> 45) & 127
+            let z = m * inv[i] - 1.0
+            let tail = -0.5 + z * (1.0 / 3.0 + z * (-0.25 + z / 5.0))
+            let energy = e.to_f64() * 0.6931471805599453 + base[i] + z * (1.0 + z * tail)
+            let slot = (t % 2) * 257 + k
+            let diff = energy - history[slot]
+            history[slot] = energy
+            let flux = if diff > 0.0 { diff } else { 0.0 }
+            total += flux
+            if k < 5 { low += flux }
+        }
+        if t >= 2 {
+            bass[t - 2] = low / 5.0
+            full[t - 2] = total / 257.0
+            bass_sum += bass[t - 2]
+            full_sum += full[t - 2]
+        }
+    }
+    let bass_mean = bass_sum / bass.len().to_f64() + 1e-7
+    let full_mean = full_sum / full.len().to_f64() + 1e-7
+    for i in 0..bass.len() {
+        bass[i] /= bass_mean
+        full[i] /= full_mean
+    }
+    (bass, full)
+}
+
+test "onset compares frames two hops apart and ignores partial frames" {
+    let x: Vec<f32> = Vec.filled(1535, 0.0)
+    x[1024] = 1.0
+    let (bass, full) = onset(x)
+    assert bass.len() == 2 && full.len() == 2
+    assert bass[0] == 0.0 && full[0] == 0.0
+    assert bass[1] > 1.999 && full[1] > 1.999
+}
+
+test "onset agrees with NumPy on irregular positive and negative transients" {
+    let x: Vec<f32> = Vec.filled(2048, 0.0)
+    x[542] = 1.0
+    x[635] = 0.8
+    x[790] = -0.4
+    x[1027] = -0.35
+    x[1250] = 0.2
+    for i in 0..3 {
+        x[1294 + 4 * i] = 0.5
+        x[1296 + 4 * i] = -0.5
+    }
+    x[1510] = 0.7
+    x[1766] = -1.0
+    x[1910] = 0.2
+    let (bass, full) = onset(x)
+    // openbeat.pulse.onset(x, 22050, 512, 256)
+    let low: Vec<f64> = [2.1749146, 0.0, 0.3496444, 0.8327163, 1.6427242]
+    let all: Vec<f64> = [2.4897122, 0.0, 0.8021283, 0.82938266, 0.87877584]
+    assert bass.len() == 5 && full.len() == 5
+    for i in 0..5 {
+        assert (bass[i] - low[i]).abs() < 0.00001
+        assert (full[i] - all[i]).abs() < 0.00001
+    }
+}

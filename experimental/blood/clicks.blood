@@ -1,0 +1,131 @@
+namespace openbeat
+
+/// The 30 ms OpenBeat click, sampled at 48 kHz.
+priv fn click_kernel() -> Vec<f32> {
+    let samples = Vec.with_capacity<f32>(1440)
+    let tone: f32 = (std.f64.TAU * 1800.0).to_f32()
+    let transient: f32 = (std.f64.TAU * 3200.0).to_f32()
+    for i in 0..1440 {
+        let t: f32 = i.to_f32() / 48000.0
+        let attack = (transient * t).sin() * (-110.0 * t).exp()
+        samples.push((0.8 * (tone * t).sin() + 0.35 * attack) * (-55.0 * t).exp())
+    }
+    samples
+}
+
+priv fn click_header(size: u32) -> std.bytes.Bytes {
+    let header = std.bytes.Bytes.with_capacity(44)
+    header.push_str("RIFF")
+    header.push_u32_le(size + 36)
+    header.push_str("WAVEfmt ")
+    header.push_u32_le(16)
+    header.push_u16_le(1)
+    header.push_u16_le(2)
+    header.push_u32_le(48000)
+    header.push_u32_le(192000)
+    header.push_u16_le(4)
+    header.push_u16_le(16)
+    header.push_str("data")
+    header.push_u32_le(size)
+    header
+}
+
+/// Match libsndfile's PCM16 conversion, clipping only after mixing.
+priv fn click_pcm(value: f32) -> u16 {
+    let sample = (value * 32768.0).floor().clamp(-32768.0, 32767.0)
+    if sample < 0.0 { (65536.0 + sample).to_u16() } else { sample.to_u16() }
+}
+
+/// Stream 48 kHz stereo PCM16 in bounded blocks with a one-second tail.
+/// The caller owns the atomic file and commits it only after a successful render.
+pub fn render(file: std.sys.AtomicFile, times: [f64], duration: f64)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let frames = ((duration + 1.0).max(1.0) * 48000.0).floor()
+    // Classic RIFF stores the file size minus eight in a u32 field.
+    if !duration.is_finite() || frames * 4.0 + 36.0 > std.u32.MAX.to_f64() {
+        fail std.sys.IoError { kind: .Invalid, path: "click track duration" }
+    }
+    let starts = Vec.with_capacity<u64>(times.len())
+    for t in times {
+        if !t.is_finite() { fail std.sys.IoError { kind: .Invalid, path: "click time" } }
+        let start = (t * 48000.0).round_ties_even().max(0.0)
+        if start < frames { starts.push(start.to_u64()) }
+    }
+    starts.sort()
+    let total = frames.to_u64()
+    let header = click_header((total * 4).to_u32())
+    file.write_all(header.view_of())?
+
+    let kernel = click_kernel()
+    let block: u64 = 8192
+    let pcm = std.bytes.Bytes.with_capacity(block * 4)
+    let first: u64 = 0
+    let at: u64 = 0
+    while at < total {
+        let stop = if at + block < total { at + block } else { total }
+        pcm.clear()
+        while at < stop {
+            while first < starts.len() && starts[first] + kernel.len() <= at { first += 1 }
+            if first == starts.len() || starts[first] > at {
+                let end = if first < starts.len() && starts[first] < stop { starts[first] } else { stop }
+                pcm.resize(pcm.len() + (end - at) * 4, 0)
+                at = end
+                continue
+            }
+            let sum: f32 = 0.0
+            let j = first
+            while j < starts.len() && starts[j] <= at {
+                sum += kernel[at - starts[j]]
+                j += 1
+            }
+            let sample = click_pcm(sum)
+            pcm.push_u16_le(sample)
+            pcm.push_u16_le(sample)
+            at += 1
+        }
+        file.write_all(pcm.view_of())?
+    }
+}
+
+test "clicks mix before clipping and span output blocks" {
+    provide { std.sys.MemFs } {
+        let file = std.sys.AtomicFile.create("/click.wav", 0o600)?
+        let times: Vec<f64> = [1.0, 0.17, 0.17]
+        {
+            errdefer file.abort()
+            render(file, times, 0.0)?
+        }
+        file.commit()?
+        let wav = std.sys.Fs.read("/click.wav")?
+        assert wav.len() == 44 + 48000 * 4
+        assert wav[22] == 2 && wav[34] == 16
+        let kernel = click_kernel()
+        // Known reference samples for the Python click, plus saturation.
+        assert click_pcm(kernel[1]) == 10761
+        assert click_pcm(kernel[2]) == 20338
+        assert click_pcm(kernel[2] * 2.0) == 32767
+        assert click_pcm(-1.2) == 32768
+        for i in 0..kernel.len() {
+            let at = 44 + (8160 + i) * 4
+            let sample = click_pcm(kernel[i] * 2.0)
+            assert wav[at].to_u16() == sample % 256
+            assert wav[at + 1].to_u16() == sample / 256
+            assert wav[at] == wav[at + 2] && wav[at + 1] == wav[at + 3]
+        }
+    }
+}
+
+test "clicks reject a duration too long for RIFF" {
+    provide { std.sys.MemFs } {
+        let file = std.sys.AtomicFile.create("/long.wav", 0o600)?
+        defer file.abort()
+        let times: Vec<f64> = []
+        let rejected = try {
+            render(file, times, 24000.0)?
+            false
+        } catch {
+            std.sys.IoError { kind, .. } => kind is .Invalid
+        }
+        assert rejected
+    }
+}

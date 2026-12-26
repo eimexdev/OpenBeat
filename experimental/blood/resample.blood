@@ -1,0 +1,107 @@
+namespace openbeat
+
+// 48 kHz advances by 320/147 input frames per sample. 44.1 kHz uses
+// exactly 2/1. Precompute a centered low-pass kernel for every phase.
+priv fn filters(rate: u64) -> Vec<f32> {
+    let phases: u64 = if rate == 48000 { 147 } else { 1 }
+    let taps: Vec<f32> = Vec.with_capacity(phases * 64)
+    let cutoff = 0.94 * 22050.0 / rate.to_f64()
+    for p in 0..phases {
+        let sum = 0.0
+        for j in 0..64 {
+            let x = j.to_f64() - 31.0 - p.to_f64() / phases.to_f64()
+            let angle = x * std.f64.PI
+            let sinc = if x == 0.0 { cutoff } else { (angle * cutoff).sin() / angle }
+            let blackman = 0.42 + 0.5 * (angle / 32.0).cos() + 0.08 * (angle / 16.0).cos()
+            let weight = blackman * sinc
+            sum += weight
+            taps.push(weight.to_f32())
+        }
+        for j in (p * 64)..((p + 1) * 64) { taps[j] /= sum.to_f32() }
+    }
+    taps
+}
+
+priv fn filtered(x: [f32], at: u64, taps: [f32], phase: u64) -> f32 {
+    let acc = std.simd.f32x8.splat(0.0)
+    for j in 0..8 {
+        let v = std.simd.f32x8.load_slice(x, at + j * 8)
+        let k = std.simd.f32x8.load_slice(taps, phase * 64 + j * 8)
+        acc = std.simd.f32x8.add(acc, std.simd.f32x8.mul(v, k))
+    }
+    std.simd.f32x8.reduce_add(acc)
+}
+
+// Read one second at a time with enough real audio on either side for
+// the FIR. Only the file boundaries get zero padding. Whole seconds
+// always start at phase zero, including the overlapping detector context.
+priv fn wav_window(fd: std.os.Fd, w: Wav, taps: [f32], start: u64, end: u64) -> Vec<f32>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if w.rate == STREAM_RATE { return wav_read(fd, w, start, end - start)? }
+    let signal: Vec<f32> = Vec.with_capacity(end - start)
+    let pos = start
+    while pos < end {
+        let n = std.num.min(end - pos, STREAM_RATE)
+        let origin = pos / STREAM_RATE * w.rate
+        let first = origin.saturating_sub(31)
+        let stop = std.num.min(w.count, origin + w.rate + 32)
+        let data = wav_read(fd, w, first, stop - first)?
+        data.reserve(w.rate + 63 - data.len())
+        if origin == 0 {
+            let len = data.len()
+            for _ in 0..31 { data.push(0.0) }
+            data.copy_within(31, 0, len)
+            for i in 0..31 { data[i] = 0.0 }
+        }
+        for _ in data.len()..(w.rate + 63) { data.push(0.0) }
+        if w.rate == 44100 {
+            for i in 0..n { signal.push(filtered(data, i * 2, taps, 0)) }
+        } else {
+            for i in 0..n { signal.push(filtered(data, i * 320 / 147, taps, i * 320 % 147)) }
+        }
+        pos += n
+    }
+    signal
+}
+
+priv fn wav_track(fd: std.os.Fd, w: Wav) -> (Vec<f64>, f64)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let length = (w.count * STREAM_RATE + w.rate - 1) / w.rate
+    let taps = filters(w.rate)
+    let beats: Vec<f64> = []
+    let pos: u64 = 0
+    while pos < length {
+        let left = std.num.min(pos, STREAM_CONTEXT)
+        let end = if length - pos < STREAM_BLOCK + STREAM_CONTEXT { length } else { pos + STREAM_BLOCK }
+        let signal = wav_window(fd, w, taps, pos - left, std.num.min(length, end + STREAM_CONTEXT))?
+        stream_emit(signal, pos, left, end - pos + left, mut beats)
+        pos = end
+    }
+    (beats, length.to_f64() / STREAM_RATE.to_f64())
+}
+
+priv fn media(path: str) -> (Vec<f64>, f64)
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        if wav_info(fd, std.sys.Fs.stat_fd(fd)?.len)? is .Some(w) {
+            return wav_track(fd, w)?
+        }
+    }
+    track(path)?
+}
+
+test "all filter phases preserve DC and suppress Nyquist" {
+    let dc = Vec.filled<f32>(64, 1.0)
+    let alternating = dc.clone()
+    for i in 0..32 { alternating[i * 2] = -1.0 }
+    let rates: Vec<u64> = [44100, 48000]
+    for rate in rates {
+        let taps = filters(rate)
+        for phase in 0..(taps.len() / 64) {
+            assert (filtered(dc, 0, taps, phase) - 1.0).abs() < 0.00001
+            assert filtered(alternating, 0, taps, phase).abs() < 0.0001
+        }
+    }
+}

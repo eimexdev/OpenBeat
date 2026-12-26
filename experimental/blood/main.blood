@@ -1,0 +1,170 @@
+namespace openbeat
+
+const HELP: str = """
+OpenBeat experimental Blood helper (Pulse CPU, ffmpeg for non-native media)
+  openbeat-blood analyze --audio FILE [--also FILE ...] [--format json|lua] [--output FILE]
+  openbeat-blood click-track --audio FILE --output FILE [--mode raw|quantized]
+  Both commands accept --engine pulse and --device auto|cpu.
+"""
+
+priv struct Options {
+    audio: str = ""
+    also: Vec<str> = []
+    output: str = ""
+    clicks: bool
+    mode: str = "quantized"
+    format: str = "json"
+}
+
+priv struct Problem { message: str }
+
+priv fn parse(args: [str]) -> Options fails { Problem } {
+    if args.len() == 0 || (args[0] != "analyze" && args[0] != "click-track") {
+        fail Problem { message: HELP }
+    }
+    let opts = Options { clicks: args[0] == "click-track" }
+    let i: u64 = 1
+    while i < args.len() {
+        let key = args[i]
+        if i + 1 == args.len() || args[i + 1].is_empty() || args[i + 1].starts_with("--") || args[i + 1].contains("\0") {
+            fail Problem { message: "Missing or invalid value for $key" }
+        }
+        let value = args[i + 1]
+        if key == "--audio" { opts.audio = value.clone() }
+        else if key == "--output" { opts.output = value.clone() }
+        else if key == "--also" && !opts.clicks { opts.also.push(value.clone()) }
+        else if key == "--mode" && opts.clicks && (value == "raw" || value == "quantized") { opts.mode = value.clone() }
+        else if key == "--format" && !opts.clicks && (value == "lua" || value == "json") { opts.format = value.clone() }
+        else if key == "--engine" && value == "pulse" || key == "--device" && (value == "auto" || value == "cpu") {
+            // The experiment has a single execution path.
+        } else {
+            fail Problem { message: "Unsupported option $key $value. This build supports Pulse on CPU only." }
+        }
+        i += 2
+    }
+    if opts.audio.is_empty() { fail Problem { message: "--audio is required" } }
+    if (opts.clicks || opts.format == "lua") && opts.output.is_empty() {
+        fail Problem { message: "--output is required" }
+    }
+    if opts.format == "lua" && !opts.also.is_empty() { fail Problem { message: "--also requires JSON" } }
+    opts
+}
+
+@derive(std.Json)
+priv struct Analysis {
+    audio_path: str
+    duration_seconds: f64
+    sample_rate: u64 = 22050
+    raw_beats: Vec<f64>
+    tempo_bpm: f64
+    grid_offset_seconds: f64
+    quantized_beats: Vec<f64>
+}
+
+// Resolve loads this file as Lua 5.1. Numeric escapes are exactly three digits
+// so a following filename digit cannot extend the escape.
+priv fn lua_string(path: str) -> str {
+    let result = "\""
+    let start: u64 = 0
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c < 32 || c == 34 || c == 92 {
+            result.push(path[start..i])
+            result.push("\\")
+            std.text.push_u64_pad_start(mut result, c.to_u64(), 3, std.text.Char('0'))
+            start = i + 1
+        }
+    }
+    result.push(path[start..path.len()])
+    result.push("\"")
+    result
+}
+
+priv fn lua_list(times: Vec<f64>) -> str {
+    std.json.encode(times).replace("[", "{").replace("]", "}")
+}
+
+priv fn lua(a: Analysis) -> str {
+    "return {audio_path=${lua_string(a.audio_path)}, duration_seconds=${a.duration_seconds}, sample_rate=${a.sample_rate}, raw_beats=${lua_list(a.raw_beats)}, tempo_bpm=${a.tempo_bpm}, grid_offset_seconds=${a.grid_offset_seconds}, quantized_beats=${lua_list(a.quantized_beats)}}"
+}
+
+priv fn analyze(path: str, output: str) -> Analysis needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let source = std.path.resolve(path)?
+    let info = std.sys.Fs.stat(source)?
+    if !(info.kind is .File) { fail Problem { message: "Expected a local media file: $path" } }
+    if !output.is_empty() && std.sys.Fs.exists(output)? {
+        let target = std.path.resolve(output)?
+        let dest = std.sys.Fs.stat(target)?
+        if !(dest.kind is .File) { fail Problem { message: "Expected a regular output file: $output" } }
+        if source == target || (dest.dev == info.dev && dest.inode == info.inode && dest.inode_hi == info.inode_hi) {
+            fail Problem { message: "Output must be different from the source files." }
+        }
+    }
+    let (raw, duration) = media(source) catch {
+        std.Malformed { .. } => fail Problem { message: "Cannot decode $path" }
+        std.sys.IoError { .. } => fail Problem { message: "Could not read $path. Check file permissions and ffmpeg on PATH." }
+    }
+    if raw.len() < 3 { fail Problem { message: "No reliable pulse detected in $path" } }
+    let (tempo, offset, quantized) = grid(raw, duration)
+    if tempo <= 0.0 { fail Problem { message: "Invalid beat grid" } }
+    Analysis { audio_path: source, duration_seconds: duration, raw_beats: raw,
+               tempo_bpm: tempo, grid_offset_seconds: offset, quantized_beats: quantized }
+}
+
+priv fn run(args: [str]) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if args.len() > 0 && (args[0] == "--help" || args[0] == "-h") {
+        std.sys.Stdio.write_out(HELP)?
+        return
+    }
+    let opts = parse(args)?
+    let first = analyze(opts.audio, opts.output)?
+    if opts.clicks {
+        let path = std.path.resolve(opts.output)?
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        let file = std.sys.AtomicFile.create(path, 0o644)?
+        let beats = if opts.mode == "raw" { first.raw_beats.view_of() } else { first.quantized_beats.view_of() }
+        {
+            errdefer file.abort()
+            render(file, beats, first.duration_seconds)?
+        }
+        file.commit()?
+        std.sys.Stdio.write_out("{\"output_path\":${std.json.encode(path)},\"tempo_bpm\":${first.tempo_bpm},\"mode\":\"${opts.mode}\"}\n")?
+        return
+    }
+    let payload = if !opts.also.is_empty() {
+        let batch: Vec<Analysis> = [first]
+        for path in opts.also { batch.push(analyze(path, opts.output)?) }
+        std.json.encode(batch)
+    } else if opts.format == "lua" { lua(first) } else { std.json.encode(first) }
+    payload.push("\n")
+    if opts.output.is_empty() { std.sys.Stdio.write_out(payload)? }
+    else { std.sys.Fs.write_atomic(opts.output, payload)? }
+}
+
+priv fn dispatch() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Problem, std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() >= 2 && args[0] == "--args-file" {
+        let bytes = std.sys.Fs.read(args[1])?
+        let expanded: Vec<str> = std.json.decode_bytes(bytes) catch {
+            std.json.Bad { .. } => fail Problem { message: "Expected a JSON array of strings" }
+        }
+        for i in 2..args.len() { expanded.push(args[i].clone()) }
+        run(expanded)?
+    } else { run(args)? }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        dispatch() catch {
+            Problem { message } => {
+                std.sys.Stdio.eprintln("OpenBeat error: $message")
+                return 1
+            }
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("OpenBeat error: Cannot read or write $path")
+                return 1
+            }
+        }
+        0
+    }
+}
