@@ -146,7 +146,7 @@ class AudioFormatTests(unittest.TestCase):
         write_test_audio(audio)
         with mock.patch.object(analysis.librosa, "to_mono", side_effect=ValueError("boom")):
             with self.assertRaisesRegex(ValueError, "boom"):
-                run_cli("analyze", "--audio", str(audio))
+                run_cli("analyze", "--engine", "classic", "--audio", str(audio))
 
     def test_pinned_soundfile_supports_mp3(self) -> None:
         # requirements/build.txt pins a soundfile wheel bundling libsndfile >= 1.1.

@@ -6,7 +6,7 @@ import math
 import os
 import platform
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -375,20 +375,39 @@ def load_or_analyze(
     cache_dir: Path | None = None,
     target_sr: int = ANALYSIS_TARGET_SR,
 ) -> BeatAnalysis:
+    """Keep the original Librosa backend for existing Python callers."""
+    return cached_analysis(
+        audio_path, lambda source: analyze_audio(source, target_sr=target_sr),
+        cache_dir=cache_dir, target_sr=target_sr,
+    )
+
+
+def cached_analysis(
+    audio_path: str,
+    compute: Callable[[str], BeatAnalysis],
+    *,
+    version: str = "",
+    cache_dir: Path | None = None,
+    target_sr: int = ANALYSIS_TARGET_SR,
+) -> BeatAnalysis:
     audio_path = str(Path(audio_path).expanduser().resolve())
     check_audio_source(audio_path)
     # Source errors should still be reported; cache errors should not prevent analysis.
     key = cache_key(audio_path, target_sr=target_sr)
+    if version:
+        key = hashlib.sha256((key + version).encode()).hexdigest()
     target = None
     try:
         directory = cache_dir or default_cache_dir()
         directory.mkdir(parents=True, exist_ok=True)
         target = directory / f"{key}.json"
-        return _cached_analysis(json.loads(target.read_text(encoding="utf-8")), audio_path, target_sr)
-    except (OSError, UnicodeError, ValueError, TypeError):
+        cached = _cached_analysis(json.loads(target.read_text(encoding="utf-8")), audio_path, target_sr)
+        if len(cached.raw_beats) >= 3:
+            return cached
+    except (OSError, ValueError, TypeError, OverflowError):
         pass
 
-    analysis = analyze_audio(audio_path, target_sr=target_sr)
+    analysis = compute(audio_path)
     if target is not None:
         try:
             _write_cache(target, analysis)

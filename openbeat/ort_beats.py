@@ -2,9 +2,10 @@
 
 import base64
 import math
+import sys
+from contextlib import redirect_stdout
 
 import numpy as np
-
 
 CUDA = "CUDAExecutionProvider"
 CPU = "CPUExecutionProvider"
@@ -17,7 +18,12 @@ def _open_session(ort, path, options, device):
     use_cuda = device != "cpu" and CUDA in ort.get_available_providers()
     if use_cuda:
         try:
-            session = ort.InferenceSession(path, options, providers=[CUDA, CPU])
+            # ORT can print provider diagnostics to stdout, which would corrupt CLI JSON.
+            with redirect_stdout(sys.stderr):
+                ort.preload_dlls(directory="")
+                # TF32 flipped a borderline downbeat on Ampere. Keep FP32 parity.
+                providers = [(CUDA, {"use_tf32": "0"}), CPU]
+                session = ort.InferenceSession(path, options, providers=providers)
         except Exception:
             if device == "cuda":
                 raise

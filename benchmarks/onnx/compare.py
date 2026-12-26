@@ -2,7 +2,6 @@
 
 import argparse
 import math
-import resource
 import time
 from statistics import median
 
@@ -37,6 +36,8 @@ def torch_model(size):
 
 
 def main():
+    import resource
+
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["parity", "torch", "ort"])
     parser.add_argument("path")

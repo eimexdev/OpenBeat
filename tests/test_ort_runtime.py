@@ -64,11 +64,28 @@ class ProviderTests(unittest.TestCase):
         ]
         self.session(self.ort, "model", None, "auto")
         self.ort.InferenceSession.assert_called_once_with(
-            "model", None, providers=["CUDAExecutionProvider", "CPUExecutionProvider"]
+            "model",
+            None,
+            providers=[
+                ("CUDAExecutionProvider", {"use_tf32": "0"}),
+                "CPUExecutionProvider",
+            ],
         )
+
+        self.ort.preload_dlls.assert_called_once_with(directory="")
+
+    def test_explicit_cuda_disables_runtime_fallback(self):
+        session = self.ort.InferenceSession.return_value
+        session.get_providers.return_value = [
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider",
+        ]
+        self.assertIs(self.session(self.ort, "model", None, "cuda"), session)
+        session.disable_fallback.assert_called_once()
 
     def test_cpu_avoids_cuda(self):
         self.session(self.ort, "model", None, "cpu")
+        self.ort.preload_dlls.assert_not_called()
         self.ort.InferenceSession.assert_called_once_with(
             "model", None, providers=["CPUExecutionProvider"]
         )
