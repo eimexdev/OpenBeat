@@ -79,7 +79,7 @@ On Windows, in PowerShell
 & "$env:APPDATA\Blackmagic Design\DaVinci Resolve\Support\Fusion\Modules\OpenBeat\bin\openbeat\openbeat.exe" analyze --audio song.wav
 ```
 
-The installer includes Pulse and Classic. Neither needs a network connection or a GPU. [Neural analysis](development.md#beat-detection) is an optional source installation.
+The installer includes Pulse and Classic. Neither needs a network connection or a GPU. For [GPU acceleration or neural analysis](development.md#beat-detection), use the optional source CLI extras.
 
 ## Update
 

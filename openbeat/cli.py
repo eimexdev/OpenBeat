@@ -11,8 +11,10 @@ from openbeat.artifacts import render_click_track
 
 
 def _analyzer(args):
-    if args.engine != "neural" and (args.model or args.device != "auto"):
-        raise AudioInputError("--model and --device require --engine neural.")
+    if args.engine != "neural" and args.model:
+        raise AudioInputError("--model requires --engine neural.")
+    if args.engine == "classic" and args.device != "auto":
+        raise AudioInputError("--device requires --engine pulse or neural.")
     if args.output:
         target = Path(args.output).expanduser()
         for value in [args.audio, *(getattr(args, "also", None) or []), args.model]:
@@ -109,9 +111,9 @@ def build_parser() -> argparse.ArgumentParser:
         )
         command.add_argument(
             "--device",
-            choices=["auto", "cpu", "cuda"],
+            choices=["auto", "cpu", "cuda", "metal"],
             default="auto",
-            help="Neural inference device. Auto tries CUDA when available.",
+            help="Pulse supports CPU, CUDA and Metal. Auto uses CPU for Pulse and tries CUDA for neural.",
         )
     return parser
 

@@ -45,7 +45,7 @@ openbeat analyze --audio song.wav --also second.mp4 --output beats.json
 openbeat click-track --audio song.wav --mode raw --output clicks.wav
 ```
 
-Analysis prints JSON. A single file returns an object with `raw_beats` and `quantized_beats` in seconds. Adding `--also` returns an array in input order and reuses the detector. See [CLI options and optional NVIDIA acceleration](docs/development.md#beat-detection).
+Analysis prints JSON. A single file returns an object with `raw_beats` and `quantized_beats` in seconds. Adding `--also` returns an array in input order and reuses the detector. See [CLI options and optional Metal and CUDA acceleration](docs/development.md#beat-detection).
 
 ## Current Status
 
