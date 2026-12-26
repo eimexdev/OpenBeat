@@ -49,7 +49,7 @@ def pyinstaller_binary(
     python_bin: str = "python",
     *,
     onefile: bool = True,
-    windowed: bool = False,
+    hide_console: bool = False,
 ) -> Path:
     for stale_output in (DIST_ROOT / output_name, DIST_ROOT / f"{output_name}.exe"):
         if stale_output.is_dir():
@@ -69,8 +69,15 @@ def pyinstaller_binary(
         str(ROOT / "build"),
     ]
     cmd.append("--onefile" if onefile else "--onedir")
-    if windowed:
-        cmd.append("--windowed")
+    # Keep Python's stdout and stderr for agents, shells and Resolve's io.popen.
+    # On Windows, only hide a console this process creates, never the parent terminal.
+    cmd.append("--console")
+    if hide_console:
+        cmd.extend(["--hide-console", "hide-early"])
+    # Model experiments may be installed in a developer's build environment.
+    # The distributed runtime ships Pulse and classic, with no optional model stack.
+    for module in ("onnxruntime", "onnx", "torch", "torchaudio", "beat_this"):
+        cmd.extend(["--exclude-module", module])
     cmd.append(str(entry_script))
     run(cmd)
 
@@ -93,7 +100,7 @@ def build_cli_binary(platform: str, python_bin: str = "python") -> Path:
         ROOT / "openbeat" / "cli.py",
         python_bin=python_bin,
         onefile=platform != "windows",
-        windowed=platform == "windows",
+        hide_console=platform == "windows",
     )
 
 

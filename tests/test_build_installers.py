@@ -23,6 +23,8 @@ class BuildInstallerTests(unittest.TestCase):
 
             def fake_run(cmd: list[str], cwd: Path | None = None) -> None:
                 self.assertIsNotNone(cwd)
+                self.assertIn("--windowed", cmd)
+                self.assertNotIn("--console", cmd)
                 for name in ("windows_installer.py", "staged_install.py"):
                     self.assertEqual((cwd / name).read_bytes(), (build_installers.ROOT / "scripts" / name).read_bytes())
                 modules = cwd / "payload" / "Modules" / "OpenBeat"
@@ -140,7 +142,21 @@ class BuildInstallerTests(unittest.TestCase):
         self.assertIn(f'OPENBEAT_STAGING="{build_installers.MACOS_STAGING.lstrip("/")}"', postinstall)
         self.assertNotIn("/tmp", postinstall)
 
-    def test_windows_cli_runtime_is_onedir_and_windowed(self) -> None:
+    def test_macos_cli_is_a_single_console_executable(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            dist_root = Path(tmpdir)
+            binary = dist_root / "openbeat"
+            with mock.patch.object(build_installers, "DIST_ROOT", dist_root):
+                with mock.patch.object(build_installers, "run", side_effect=lambda cmd: binary.touch()) as run:
+                    self.assertEqual(build_installers.build_cli_binary(platform="macos"), binary)
+
+        command = run.call_args.args[0]
+        self.assertIn("--onefile", command)
+        self.assertIn("--console", command)
+        self.assertNotIn("--hide-console", command)
+        self.assertNotIn("--windowed", command)
+
+    def test_windows_cli_keeps_pipes_and_hides_only_its_own_console(self) -> None:
         with TemporaryDirectory() as tmpdir:
             dist_root = Path(tmpdir) / "dist"
 
@@ -155,7 +171,11 @@ class BuildInstallerTests(unittest.TestCase):
 
         command = run.call_args.args[0]
         self.assertIn("--onedir", command)
-        self.assertIn("--windowed", command)
+        self.assertIn("--console", command)
+        self.assertNotIn("--windowed", command)
+        self.assertEqual(command[command.index("--hide-console") + 1], "hide-early")
+        excluded = {command[i + 1] for i, flag in enumerate(command) if flag == "--exclude-module"}
+        self.assertTrue({"torch", "onnxruntime", "beat_this"}.issubset(excluded))
         self.assertNotIn("--onefile", command)
         self.assertEqual(result.name, "openbeat.exe")
 
