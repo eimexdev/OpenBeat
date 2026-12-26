@@ -48,7 +48,6 @@ def pyinstaller_binary(
     entry_script: Path,
     python_bin: str = "python",
     *,
-    onefile: bool = True,
     hide_console: bool = False,
 ) -> Path:
     for stale_output in (DIST_ROOT / output_name, DIST_ROOT / f"{output_name}.exe"):
@@ -68,7 +67,8 @@ def pyinstaller_binary(
         "--specpath",
         str(ROOT / "build"),
     ]
-    cmd.append("--onefile" if onefile else "--onedir")
+    # Keep dependencies unpacked across invocations, including cache hits.
+    cmd.append("--onedir")
     # Keep Python's stdout and stderr for agents, shells and Resolve's io.popen.
     # On Windows, only hide a console this process creates, never the parent terminal.
     cmd.append("--console")
@@ -81,13 +81,10 @@ def pyinstaller_binary(
     cmd.append(str(entry_script))
     run(cmd)
 
-    if onefile:
-        candidates = [DIST_ROOT / output_name, DIST_ROOT / f"{output_name}.exe"]
-    else:
-        candidates = [
-            DIST_ROOT / output_name / output_name,
-            DIST_ROOT / output_name / f"{output_name}.exe",
-        ]
+    candidates = [
+        DIST_ROOT / output_name / output_name,
+        DIST_ROOT / output_name / f"{output_name}.exe",
+    ]
     built = next((path for path in candidates if path.exists()), None)
     if built is None:
         raise FileNotFoundError(f"Expected bundled binary at one of: {candidates}")
@@ -99,7 +96,6 @@ def build_cli_binary(platform: str, python_bin: str = "python") -> Path:
         "openbeat",
         ROOT / "openbeat" / "cli.py",
         python_bin=python_bin,
-        onefile=platform != "windows",
         hide_console=platform == "windows",
     )
 
@@ -132,6 +128,17 @@ def build_payload(payload_root: Path, cli_binary: Path, platform: str) -> None:
     if platform == "macos":
         shutil.copy2(cli_binary, bin_dir / "openbeat")
         (bin_dir / "openbeat").chmod(0o755)
+        # Preserve the installed CLI path. Dereference PyInstaller's internal
+        # library links so the package and the staged manifest contain regular files.
+        libs = cli_binary.parent / "_internal"
+        if libs.is_symlink():
+            raise ValueError(f"Expected a runtime directory, found a link: {libs}")
+        if libs.exists():
+            base = libs.resolve()
+            for path in libs.rglob("*"):
+                if path.is_symlink() and not path.resolve(strict=True).is_relative_to(base):
+                    raise ValueError(f"Dependency link leaves the bundled runtime: {path}")
+            shutil.copytree(libs, bin_dir / "_internal")
     elif cli_binary.parent.name == "openbeat":
         shutil.copytree(cli_binary.parent, bin_dir / "openbeat")
     else:

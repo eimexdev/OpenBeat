@@ -65,13 +65,15 @@ A local macOS build contains only the runtime for the Mac it was built on, and i
 
 ```bash
 # On an Apple silicon Mac, and again on an Intel Mac:
-python scripts/build_installers.py --platform macos-runtime   # writes dist/openbeat
+python scripts/build_installers.py --platform macos-runtime   # writes dist/openbeat/openbeat and dist/openbeat/_internal
 
-# On either Mac, with both runtimes copied over:
+# On either Mac, with both complete runtime folders copied over:
 python scripts/build_installers.py --platform macos \
   --macos-runtime arm64=path/to/arm64/openbeat \
   --macos-runtime x86_64=path/to/x86_64/openbeat
 ```
+
+Keep the executable and its sibling `_internal` folder together. The installer includes the libraries unpacked so every Resolve action can start without extracting the runtime. CI transfers each runtime as a tar archive to preserve executable modes and library links.
 
 The package build wraps the component package from `pkgbuild` in a product archive from `productbuild`. Its distribution file lists the architectures the package has runtimes for in `hostArchitectures`, so Installer runs the postinstall script natively on Apple silicon instead of asking for Rosetta, and requires macOS 14 or later (`MACOS_MINIMUM` in `scripts/build_installers.py`). The postinstall script picks `payloads/arm64` or `payloads/x86_64`, using `sysctl hw.optional.arm64` so an Apple silicon Mac gets the arm64 runtime even when the script runs under Rosetta.
 
@@ -101,7 +103,7 @@ The macOS package installs its payload into `/Library/Application Support/OpenBe
 
 Install Lua 5.1 or a later Lua release, then run `python -m unittest discover -s tests -v`. The suite tests timecode conversion, source selection, marker replacement and rollback, and subtitle timing without an open Resolve project. It also sends generated audio through the real CLI and checks both click-track modes.
 
-After building an installer, test the bundled runtime with `python scripts/smoke_test_runtime.py dist/openbeat` on macOS or `python scripts/smoke_test_runtime.py dist/openbeat/openbeat.exe` on Windows. CI runs these checks on every runtime it builds: the macOS arm64 runtime on `macos-15`, the macOS x86_64 runtime on the Intel `macos-15-intel` runner, and the Windows runtime on `windows-latest`. The macOS package job then puts both macOS runtimes into one package, checks that each has the right architecture, installs the package on its runner, and runs the smoke test against the installed runtime. They verify analysis of WAV, MP3, M4A, MOV, and MP4 sources (the last three through the FFmpeg libraries bundled with PyAV), output generation, and the error shown for unreadable files; placement inside Resolve still needs a manual check.
+After building an installer, test the bundled runtime with `python scripts/smoke_test_runtime.py dist/openbeat/openbeat` on macOS or `python scripts/smoke_test_runtime.py dist/openbeat/openbeat.exe` on Windows. CI runs these checks on every runtime it builds: the macOS arm64 runtime on `macos-15`, the macOS x86_64 runtime on the Intel `macos-15-intel` runner, and the Windows runtime on `windows-latest`. The macOS package job then puts both macOS runtimes into one package, checks that each has the right architecture, installs the package on its runner, and runs the smoke test against the installed runtime. They verify analysis of WAV, MP3, M4A, MOV, and MP4 sources (the last three through the FFmpeg libraries bundled with PyAV), output generation, and the error shown for unreadable files; placement inside Resolve still needs a manual check.
 
 Installer builds are platform-specific. Build the macOS `.pkg` on macOS and the Windows `.exe` on Windows; PyInstaller does not cross-compile the bundled runtime.
 

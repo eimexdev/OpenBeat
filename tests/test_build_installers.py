@@ -142,16 +142,48 @@ class BuildInstallerTests(unittest.TestCase):
         self.assertIn(f'OPENBEAT_STAGING="{build_installers.MACOS_STAGING.lstrip("/")}"', postinstall)
         self.assertNotIn("/tmp", postinstall)
 
-    def test_macos_cli_is_a_single_console_executable(self) -> None:
+    def test_macos_payload_includes_library_targets_in_manifest(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime = root / "dist" / "openbeat"
+            libs = runtime / "_internal"
+            libs.mkdir(parents=True)
+            binary = runtime / "openbeat"
+            binary.write_bytes(b"binary")
+            (libs / "lib.dylib").write_bytes(b"library")
+            try:
+                (libs / "alias.dylib").symlink_to("lib.dylib")
+            except OSError as exc:
+                self.skipTest(f"Cannot create symlinks: {exc}")
+
+            build_installers.build_payload(root / "payload", binary, "macos")
+            build_installers.restrict_modes(root / "payload")
+            modules = root / "payload" / "Modules"
+            for name in ("lib.dylib", "alias.dylib"):
+                relative = f"bin/_internal/{name}"
+                self.assertEqual((modules / "OpenBeat" / relative).read_bytes(), b"library")
+                self.assertIn(relative, (modules / "OpenBeat.sha256").read_text())
+
+            (libs / "outside").symlink_to("../openbeat")
+            with self.assertRaisesRegex(ValueError, "leaves the bundled runtime"):
+                build_installers.build_payload(root / "bad", binary, "macos")
+
+    def test_macos_cli_keeps_dependencies_unpacked(self) -> None:
         with TemporaryDirectory() as tmpdir:
             dist_root = Path(tmpdir)
-            binary = dist_root / "openbeat"
+            binary = dist_root / "openbeat" / "openbeat"
+
+            def fake_run(cmd):
+                binary.parent.mkdir()
+                binary.touch()
+
             with mock.patch.object(build_installers, "DIST_ROOT", dist_root):
-                with mock.patch.object(build_installers, "run", side_effect=lambda cmd: binary.touch()) as run:
+                with mock.patch.object(build_installers, "run", side_effect=fake_run) as run:
                     self.assertEqual(build_installers.build_cli_binary(platform="macos"), binary)
 
         command = run.call_args.args[0]
-        self.assertIn("--onefile", command)
+        self.assertIn("--onedir", command)
+        self.assertNotIn("--onefile", command)
         self.assertIn("--console", command)
         self.assertNotIn("--hide-console", command)
         self.assertNotIn("--windowed", command)

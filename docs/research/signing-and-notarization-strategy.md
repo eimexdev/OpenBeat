@@ -40,9 +40,9 @@ Apple's current notarization requirements include:
 
 The hardened runtime restricts injection, library loading, and executable memory. Exceptions should be granted only when the program demonstrably needs them. Apple says notarized submissions must enable it; for manual signing this is `codesign --options runtime`. [Hardened Runtime](https://developer.apple.com/documentation/security/hardened-runtime) and [notarization preparation](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 
-OpenBeat's current macOS payload has one PyInstaller CLI executable plus non-executable Lua scripts. The release pipeline should therefore:
+OpenBeat now ships a PyInstaller directory with the CLI, native dependencies under `_internal` and Lua scripts. Include the native dependencies when signing and verifying each architecture. The commands below illustrate the main executable only.
 
-1. Build the PyInstaller binary on macOS.
+1. Build the PyInstaller runtime directory on macOS. Sign and verify bundled native code before signing the executable.
 2. Sign the binary before copying it into the package root:
 
    ```bash
@@ -50,14 +50,14 @@ OpenBeat's current macOS payload has one PyInstaller CLI executable plus non-exe
      --sign "Developer ID Application: <legal name> (<TEAM_ID>)" \
      --options runtime \
      --timestamp \
-     dist/openbeat
+     dist/openbeat/openbeat
    ```
 
 3. Verify the inner code:
 
    ```bash
-   codesign --verify --strict --verbose=2 dist/openbeat
-   codesign --display --verbose=4 dist/openbeat
+   codesign --verify --strict --verbose=2 dist/openbeat/openbeat
+   codesign --display --verbose=4 dist/openbeat/openbeat
    ```
 
 4. Build the unsigned component package with `pkgbuild` as today, then sign the final package. Either add `--sign "Developer ID Installer: …"` to `pkgbuild`, or use `productsign` afterward:
