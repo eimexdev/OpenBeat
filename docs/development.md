@@ -11,7 +11,31 @@ python -m pip install -e .
 ./scripts/install_resolve_scripts.sh
 ```
 
-Restart Resolve after linking the scripts.
+Restart Resolve after linking the scripts. For CLI-only use, skip the linking step. Windows users can activate with `.venv\Scripts\Activate.ps1` in PowerShell and use the same pip command.
+
+## Beat detection
+
+Both `openbeat analyze` and `openbeat click-track` use Pulse by default, including when invoked by Resolve. Pass `--engine classic` for the previous Librosa algorithm. Existing Python calls to `load_or_analyze` and `create_click_track` retain their original behavior.
+
+```sh
+openbeat analyze --audio song.wav --engine classic
+openbeat analyze --audio song.wav --also second.wav --output results.json
+openbeat analyze --audio song.wav --format lua --output analysis.lua
+openbeat click-track --audio song.wav --mode raw --output clicks.wav
+```
+
+For automation, check the exit status before reading stdout. An invalid input aborts the batch and sends a diagnostic to stderr. Batch output is JSON only. The CLI refuses to overwrite any source or model. Cache entries are separate for each engine and requested device. Neural keys include a digest of the model.
+
+### Optional neural CLI
+
+Use a separate environment with **one** runtime. Install `python -m pip install '.[neural]'` for CPU or `python -m pip install '.[cuda]'` on a supported NVIDIA system with matching drivers, CUDA and cuDNN. Follow the [export recipe](../benchmarks/onnx/README.md) in a separate build environment. Supply a trusted local OpenBeat small0 export. Analysis never downloads a model.
+
+```sh
+openbeat analyze --engine neural --model small0.onnx --device auto --audio song.wav
+openbeat click-track --engine neural --model small0.onnx --device cuda --audio song.wav --mode raw --output clicks.wav
+```
+
+`auto` tries CUDA when available and allows CPU fallback. `cpu` forces CPU inference. `cuda` requires a CUDA session for inference and fails if the provider cannot initialize. A cache hit can skip inference altogether. Only the neural model uses CUDA. Audio decoding, Pulse, alignment and click rendering stay on the CPU. Batch files with `--also` to share model startup. See [measurements and limitations](../benchmarks/stack/README.md).
 
 ## What The Source Installer Does
 

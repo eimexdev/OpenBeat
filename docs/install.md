@@ -61,10 +61,25 @@ You only need to do this for the installer. Once installed, Resolve runs OpenBea
 
 ### Windows
 
-1. Your browser may say the file isn't commonly downloaded. In Edge, open the download's **...** menu and choose **Keep**, then **Show more > Keep anyway**. In Chrome, choose **Keep**.
-2. When you run the installer, Microsoft Defender SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**.
+Windows builds are unsigned. Check the release source before running the installer. If your device blocks it, leave your security settings in place. See [source setup](development.md#source-setup) for the standalone CLI.
 
-If Windows 11 says **Smart App Control** blocked the installer, there is no "Run anyway" option. Smart App Control can block unsigned apps that Microsoft's reputation service doesn't know yet, which may include a new OpenBeat release, and it has no per-app exception. You can turn it off in **Windows Security > App & browser control > Smart App Control settings**. On an up-to-date Windows 11 you can turn it back on there later; older versions only let you turn it back on by resetting Windows. Signed Windows installers are planned.
+## Command line
+
+The same installation provides the Resolve menu and a CLI. Resolve needs a restart. Terminal sessions can run the executable directly without adding it to PATH. These examples use the default install locations.
+
+On macOS, in Terminal
+
+```sh
+"$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Modules/OpenBeat/bin/openbeat" analyze --audio song.wav
+```
+
+On Windows, in PowerShell
+
+```powershell
+& "$env:APPDATA\Blackmagic Design\DaVinci Resolve\Support\Fusion\Modules\OpenBeat\bin\openbeat\openbeat.exe" analyze --audio song.wav
+```
+
+The installer includes Pulse and Classic. Neither needs a network connection or a GPU. [Neural analysis](development.md#beat-detection) is an optional source installation.
 
 ## Update
 

@@ -37,6 +37,10 @@ lua -e 'assert(loadfile("resolve/Fusion/Modules/OpenBeat/OpenBeatCommon.lua"))'
 
 ## Smoke Test
 
+- Verify the [installed command](install.md#command-line) returns JSON to a pipe. Repeat with `--engine classic` and compare the first run with a cached run.
+- In Resolve, check raw markers through a rest and a tempo change, including a beat near 45 seconds. Verify that a raw click track follows the markers. Expect the quantized version to continue through rests.
+- Confirm the installer works offline without any model files.
+
 On macOS, on an Apple silicon Mac and, when one is available, an Intel Mac:
 
 - Download the `.pkg` with a browser, so it is quarantined like a user's download, and confirm the Gatekeeper steps in [install.md](install.md#first-install-warnings) still match what macOS shows.

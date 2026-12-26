@@ -27,3 +27,8 @@ dist/
 *.openbeat.srt
 *.openbeat-raw.srt
 resolve/Fusion/Modules/OpenBeat/OpenBeatConfig.local.lua
+
+# Local neural exports and checkpoints
+*.onnx
+*.onnx.data
+*.ckpt

@@ -2,6 +2,12 @@
 
 All notable OpenBeat changes should be summarized here for users. GitHub Releases can still use generated notes, but this file should keep the plain-language history easy to scan.
 
+## Unreleased
+
+- Pulse now detects beats in short overlapping blocks for all Resolve actions and CLI commands. Raw Beats follow local timing. Quantized actions still use a single fitted grid. Reanalysis can change marker positions.
+- The CLI supports multiple inputs with `--also`, the previous detector with `--engine classic` and optional neural analysis with CPU or NVIDIA CUDA in source installs.
+- Windows CLI output can be read by scripts and other tools. Analysis and click output paths are checked against the input files.
+
 ## 0.1.0
 
 - OpenBeat is now released under the MIT License.
