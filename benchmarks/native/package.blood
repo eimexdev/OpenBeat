@@ -1,0 +1,4 @@
+Package {
+    name: "flux"
+    ffi: Ffi { symbols: ["ob_flux", "ob_window"] }
+}

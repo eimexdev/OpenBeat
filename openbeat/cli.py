@@ -7,28 +7,56 @@ from dataclasses import asdict
 from pathlib import Path
 
 from openbeat.analysis import AudioInputError, load_or_analyze, write_lua_analysis
-from openbeat.artifacts import create_click_track
+from openbeat.artifacts import render_click_track
+
+
+def _analyzer(args):
+    if args.engine != "neural" and (args.model or args.device != "auto"):
+        raise AudioInputError("--model and --device require --engine neural.")
+    if args.output:
+        target = Path(args.output).expanduser()
+        for value in [args.audio, *(getattr(args, "also", None) or []), args.model]:
+            if value:
+                source = Path(value).expanduser()
+                if source.resolve() == target.resolve() or (
+                    source.exists() and target.exists() and source.samefile(target)
+                ):
+                    raise AudioInputError(
+                        "Output must be different from the source files and model."
+                    )
+    if args.engine == "classic":
+        return load_or_analyze
+    from openbeat.engines import Detector
+
+    return Detector(args.engine, args.model, device=args.device).analyze
 
 
 def analyze_command(args: argparse.Namespace) -> int:
-    analysis = load_or_analyze(args.audio)
+    if args.also and args.format != "json":
+        raise AudioInputError("Multiple files require JSON output.")
+    if args.format == "lua" and not args.output:
+        raise AudioInputError("--output is required for --format lua")
+    analyze = _analyzer(args)
+    analysis = analyze(args.audio)
     if args.format == "json":
-        payload = json.dumps(asdict(analysis), indent=2)
+        result = asdict(analysis)
+        if args.also:
+            result = [result, *(asdict(analyze(path)) for path in args.also)]
+        payload = json.dumps(result, indent=2)
         if args.output:
-            Path(args.output).write_text(payload + "\n", encoding="utf-8")
+            Path(args.output).expanduser().write_text(payload + "\n", encoding="utf-8")
         else:
             print(payload)
         return 0
 
-    if not args.output:
-        raise SystemExit("--output is required for --format lua")
-
-    write_lua_analysis(analysis, args.output)
+    write_lua_analysis(analysis, str(Path(args.output).expanduser()))
     return 0
 
 
 def click_track_command(args: argparse.Namespace) -> int:
-    output, analysis = create_click_track(args.audio, args.output, args.mode)
+    analysis = _analyzer(args)(args.audio)
+    beats = analysis.raw_beats if args.mode == "raw" else analysis.quantized_beats
+    output = render_click_track(args.output, beats, analysis.duration_seconds)
     print(
         json.dumps(
             {
@@ -49,14 +77,42 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--audio", required=True, help="Audio file to analyze.")
     analyze.add_argument("--format", choices=["json", "lua"], default="json")
     analyze.add_argument("--output", help="Optional output path.")
+    analyze.add_argument(
+        "--also",
+        action="append",
+        metavar="FILE",
+        help="Analyze another file in the same process. Repeatable. Returns a JSON array.",
+    )
     analyze.set_defaults(func=analyze_command)
 
-    click_track = subparsers.add_parser("click-track", help="Render a click track wav file.")
+    click_track = subparsers.add_parser(
+        "click-track", help="Render a click track wav file."
+    )
     click_track.add_argument("--audio", required=True, help="Audio file to analyze.")
-    click_track.add_argument("--mode", choices=["quantized", "raw"], default="quantized")
-    click_track.add_argument("--output", required=True, help="Where to write the wav file.")
+    click_track.add_argument(
+        "--mode", choices=["quantized", "raw"], default="quantized"
+    )
+    click_track.add_argument(
+        "--output", required=True, help="Where to write the wav file."
+    )
     click_track.set_defaults(func=click_track_command)
 
+    for command in (analyze, click_track):
+        command.add_argument(
+            "--engine",
+            choices=["pulse", "classic", "neural"],
+            default="pulse",
+            help="Beat detector (default: pulse). Use classic for the previous Librosa behavior.",
+        )
+        command.add_argument(
+            "--model", help="Trusted local OpenBeat ONNX export for neural analysis."
+        )
+        command.add_argument(
+            "--device",
+            choices=["auto", "cpu", "cuda"],
+            default="auto",
+            help="Neural inference device. Auto tries CUDA when available.",
+        )
     return parser
 
 
@@ -68,7 +124,9 @@ def expand_args_file(argv: list[str]) -> list[str]:
     if len(argv) < 2 or argv[0] != "--args-file":
         return argv
     listed = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
-    if not isinstance(listed, list) or not all(isinstance(item, str) for item in listed):
+    if not isinstance(listed, list) or not all(
+        isinstance(item, str) for item in listed
+    ):
         raise SystemExit(f"{argv[1]} must contain a JSON list of strings")
     return listed + argv[2:]
 

@@ -59,8 +59,11 @@ class MacOSBuildWorkflowTests(unittest.TestCase):
         self.assertEqual(matrix, [("arm64", "macos-15"), ("x86_64", "macos-15-intel")])
         self.assertIn("runs-on: ${{ matrix.runner }}", runtime)
         self.assertIn("--platform macos-runtime", runtime)
-        self.assertIn('lipo -archs dist/openbeat', runtime)
-        self.assertIn("smoke_test_runtime.py dist/openbeat", runtime)
+        self.assertIn('lipo -archs dist/openbeat/openbeat', runtime)
+        self.assertIn('build_payload(stage, Path("dist/openbeat/openbeat"), "macos")', runtime)
+        self.assertIn("smoke_test_runtime.py dist/staged/Modules/OpenBeat/bin/openbeat", runtime)
+        self.assertIn("tar -cf dist/runtime.tar -C dist/openbeat openbeat _internal", runtime)
+        self.assertIn("path: dist/runtime.tar", runtime)
         self.assertIn("name: openbeat-macos-runtime-${{ matrix.arch }}", runtime)
 
     def test_one_package_carries_both_runtimes(self) -> None:
@@ -68,6 +71,7 @@ class MacOSBuildWorkflowTests(unittest.TestCase):
         self.assertIn("needs: [test, macos_runtime]", package)
         self.assertIn("name: Build macos installer", package)
         self.assertIn("pattern: openbeat-macos-runtime-*", package)
+        self.assertIn('tar -xf "$folder/runtime.tar" -C "$folder"', package)
         for arch in ("arm64", "x86_64"):
             self.assertIn(f"--macos-runtime {arch}=dist/runtimes/openbeat-macos-runtime-{arch}/openbeat", package)
         self.assertIn('hostArchitectures="arm64,x86_64"', package)

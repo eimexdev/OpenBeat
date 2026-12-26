@@ -1,0 +1,52 @@
+/// Streaming onset features with a two-frame history managed by the caller.
+namespace flux
+
+/// Fused positive spectral difference and reduction of real FFT log magnitudes.
+@export("ob_flux")
+pub fn reduce(mag: [f32], mut low: [f32], mut full: [f32]) -> u64 {
+    if low.len() != full.len() || mag.len() != (low.len() + 2) * 513 { return 0 }
+    for i in 0..low.len() {
+        let start = i * 513
+        let bass: f32 = 0.0
+        for k in 0..10 {
+            let z = mag[start + 1026 + k] - mag[start + k]
+            bass += if z > 0.0 { z } else { 0.0 }
+        }
+        low[i] = bass / 10.0
+        let a = bass
+        let b: f32 = 0.0
+        let c: f32 = 0.0
+        let d: f32 = 0.0
+        for k in 0..125 {
+            let j = start + 10 + 4 * k
+            let p = mag[j + 1026] - mag[j]
+            let q = mag[j + 1027] - mag[j + 1]
+            let r = mag[j + 1028] - mag[j + 2]
+            let s = mag[j + 1029] - mag[j + 3]
+            a += if p > 0.0 { p } else { 0.0 }
+            b += if q > 0.0 { q } else { 0.0 }
+            c += if r > 0.0 { r } else { 0.0 }
+            d += if s > 0.0 { s } else { 0.0 }
+        }
+        for k in 510..513 {
+            let z = mag[start + 1026 + k] - mag[start + k]
+            a += if z > 0.0 { z } else { 0.0 }
+        }
+        full[i] = (a + b + c + d) / 513.0
+    }
+    low.len()
+}
+
+/// Multiply successive overlapping PCM frames by a Hann window.
+@export("ob_window")
+pub fn frame(x: [f32], hann: [f32], mut out: [f32]) -> u64 {
+    if hann.len() != 1024 || x.len() < 1024 { return 0 }
+    let n = (x.len() - 1024) / 128 + 1
+    if out.len() != n * 1024 { return 0 }
+    for i in 0..n {
+        for j in 0..1024 {
+            out[i * 1024 + j] = x[i * 128 + j] * hann[j]
+        }
+    }
+    n
+}

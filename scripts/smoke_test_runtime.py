@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-
-from openbeat.analysis import cache_key, default_cache_dir
 
 
 def test_signal(sample_rate: int = 22050) -> np.ndarray:
@@ -76,76 +75,95 @@ def verify_runtime(command: list[str]) -> dict:
         work_dir = Path(temporary)
         audio = work_dir / "test music 音楽.wav"
         write_test_audio(audio)
-        cache_files = [default_cache_dir() / f"{cache_key(str(audio))}.json"]
+        # Give all detectors a clean cache without touching the user's analyses.
+        # Use a nested cache so an "openbeat" directory can't shadow the module in cwd.
+        cache = str(work_dir / "cache")
+        env = dict(os.environ, HOME=temporary, LOCALAPPDATA=cache, XDG_CACHE_HOME=cache)
 
         def run(*args: str, expect_failure: bool = False) -> subprocess.CompletedProcess:
-            result = subprocess.run(command + list(args), cwd=work_dir, text=True, capture_output=True, timeout=180)
+            result = subprocess.run(
+                command + list(args), cwd=work_dir, env=env, text=True, capture_output=True, timeout=180
+            )
             if bool(result.returncode) != expect_failure:
                 raise RuntimeError(f"Runtime exited {result.returncode}: {result.stdout}\n{result.stderr}")
             return result
 
-        try:
-            analysis_file = work_dir / "analysis.json"
-            run("analyze", "--audio", str(audio), "--output", str(analysis_file))
-            analysis = json.loads(analysis_file.read_text(encoding="utf-8"))
-            if not 119 <= analysis["tempo_bpm"] <= 121 or len(analysis["raw_beats"]) < 25:
-                raise AssertionError(f"Unexpected real-audio analysis: {analysis}")
-            if abs(analysis["duration_seconds"] - 16) > 0.001 or analysis["audio_path"] != str(audio.resolve()):
-                raise AssertionError("Analysis did not preserve source duration/path")
-            period = 60 / analysis["tempo_bpm"]
-            phase_error = abs((analysis["grid_offset_seconds"] - 0.2 + period / 2) % period - period / 2)
-            if phase_error > 0.05:
-                raise AssertionError(f"Beat phase differs by {phase_error:.3f}s")
+        analysis_file = work_dir / "analysis.json"
+        run("analyze", "--audio", str(audio), "--output", str(analysis_file))
+        analysis = json.loads(analysis_file.read_text(encoding="utf-8"))
+        if not 119 <= analysis["tempo_bpm"] <= 121 or len(analysis["raw_beats"]) < 25:
+            raise AssertionError(f"Unexpected real-audio analysis: {analysis}")
+        if abs(analysis["duration_seconds"] - 16) > 0.001 or analysis["audio_path"] != str(audio.resolve()):
+            raise AssertionError("Analysis did not preserve source duration/path")
+        period = 60 / analysis["tempo_bpm"]
+        phase_error = abs((analysis["grid_offset_seconds"] - 0.2 + period / 2) % period - period / 2)
+        if phase_error > 0.05:
+            raise AssertionError(f"Beat phase differs by {phase_error:.3f}s")
 
-            lua_file = work_dir / "analysis.lua"
-            run("analyze", "--audio", str(audio), "--format", "lua", "--output", str(lua_file))
-            lua = lua_file.read_text(encoding="utf-8")
-            if not lua.startswith("return {") or "音楽" not in lua or "raw_beats" not in lua:
-                raise AssertionError("Runtime did not produce its Lua transport format")
+        # A Windows GUI-subsystem binary can write files while silently dropping
+        # stdout. Exercise the actual stdout pipe used by CLI agents on both OSes.
+        pulse = json.loads(run("analyze", "--engine", "pulse", "--audio", str(audio)).stdout)
+        if pulse != analysis:
+            raise AssertionError("Default analysis does not match Pulse")
+        expected = 0.2 + np.arange(32) * 0.5
+        for key in ("raw_beats", "quantized_beats"):
+            events = pulse[key]
+            if len(events) != len(expected) or not np.allclose(events, expected, atol=0.05):
+                raise AssertionError(f"Unexpected Pulse {key}: {events}")
 
-            for mode in ("raw", "quantized"):
-                output = work_dir / f"{mode}.wav"
-                run("click-track", "--audio", str(audio), "--mode", mode, "--output", str(output))
-                waveform, sample_rate = sf.read(output)
-                if sample_rate != 48000 or waveform.shape != (17 * 48000, 2):
-                    raise AssertionError("Click track has incorrect rate, duration, or channels")
-                if not np.array_equal(waveform[:, 0], waveform[:, 1]):
-                    raise AssertionError("Click channels differ")
-                beats = analysis["raw_beats"] if mode == "raw" else analysis["quantized_beats"]
-                for beat in beats:
-                    start = round(beat * sample_rate)
-                    if np.max(np.abs(waveform[start : start + 1000, 0])) < 0.1:
-                        raise AssertionError(f"Missing {mode} click at {beat:.3f}s")
+        classic = json.loads(run("analyze", "--engine", "classic", "--audio", str(audio)).stdout)
+        if not 119 <= classic["tempo_bpm"] <= 121 or len(classic["raw_beats"]) < 25:
+            raise AssertionError(f"Unexpected classic analysis: {classic}")
 
-            # MP3 relies on the bundled libsndfile, and M4A and video files on the FFmpeg
-            # libraries bundled with PyAV, so prove each decodes in the built runtime.
-            sources = {"test music.mp3": lambda path: write_test_audio(path, format="MP3")}
-            sources["phone memo.m4a"] = write_test_media
-            sources["camera clip.mov"] = lambda path: write_test_media(path, "pcm_s16le", with_video=True)
-            sources["screen recording.mp4"] = lambda path: write_test_media(path, with_video=True)
-            for name, write in sources.items():
-                source = work_dir / name
-                write(source)
-                cache_files.append(default_cache_dir() / f"{cache_key(str(source))}.json")
-                result_file = work_dir / f"{source.stem}.json"
-                run("analyze", "--audio", str(source), "--output", str(result_file))
-                decoded = json.loads(result_file.read_text(encoding="utf-8"))
-                if not 119 <= decoded["tempo_bpm"] <= 121 or abs(decoded["duration_seconds"] - 16) > 0.1:
-                    raise AssertionError(f"Unexpected analysis of {name}: {decoded}")
-                period = 60 / decoded["tempo_bpm"]
-                if abs((decoded["grid_offset_seconds"] - 0.2 + period / 2) % period - period / 2) > 0.05:
-                    raise AssertionError(f"Beat phase of {name} is off: {decoded['grid_offset_seconds']}")
+        # Resolve on Windows uses a UTF-8 argument file plus local output flags.
+        arguments = work_dir / "args.json"
+        arguments.write_text(json.dumps(["analyze", "--audio", str(audio)], ensure_ascii=False), encoding="utf-8")
+        lua_file = work_dir / "analysis.lua"
+        run("--args-file", str(arguments), "--format", "lua", "--output", str(lua_file))
+        lua = lua_file.read_text(encoding="utf-8")
+        if not lua.startswith("return {") or "音楽" not in lua or "raw_beats" not in lua or "quantized_beats" not in lua:
+            raise AssertionError("Runtime did not produce its Lua transport format")
 
-            # Unreadable sources must fail with a plain message rather than a traceback.
-            for name in ("clip.m4a", "corrupt.wav"):
-                (work_dir / name).write_bytes(b"\0" * 4096)
-                result = run("analyze", "--audio", str(work_dir / name), "--output", "unused.json", expect_failure=True)
-                if "OpenBeat reads audio files" not in result.stderr or "Traceback" in result.stderr:
-                    raise AssertionError(f"Unclear error for {name}: {result.stderr}")
-            return analysis
-        finally:
-            for cache_file in cache_files:
-                cache_file.unlink(missing_ok=True)
+        for mode in ("raw", "quantized"):
+            output = work_dir / f"{mode}.wav"
+            click = run("click-track", "--audio", str(audio), "--mode", mode, "--output", str(output))
+            if json.loads(click.stdout)["mode"] != mode:
+                raise AssertionError(f"Runtime did not report {mode} click track")
+            waveform, sample_rate = sf.read(output)
+            if sample_rate != 48000 or waveform.shape != (17 * 48000, 2):
+                raise AssertionError("Click track has incorrect rate, duration, or channels")
+            if not np.array_equal(waveform[:, 0], waveform[:, 1]):
+                raise AssertionError("Click channels differ")
+            beats = analysis["raw_beats"] if mode == "raw" else analysis["quantized_beats"]
+            for beat in beats:
+                start = round(beat * sample_rate)
+                if np.max(np.abs(waveform[start : start + 1000, 0])) < 0.1:
+                    raise AssertionError(f"Missing {mode} click at {beat:.3f}s")
+
+        # Prove each format decodes in the built runtime using the bundled libraries.
+        sources = {"test music.mp3": lambda path: write_test_audio(path, format="MP3")}
+        sources["phone memo.m4a"] = write_test_media
+        sources["camera clip.mov"] = lambda path: write_test_media(path, "pcm_s16le", with_video=True)
+        sources["screen recording.mp4"] = lambda path: write_test_media(path, with_video=True)
+        for name, write in sources.items():
+            source = work_dir / name
+            write(source)
+            result_file = work_dir / f"{source.stem}.json"
+            run("analyze", "--audio", str(source), "--output", str(result_file))
+            decoded = json.loads(result_file.read_text(encoding="utf-8"))
+            if not 119 <= decoded["tempo_bpm"] <= 121 or abs(decoded["duration_seconds"] - 16) > 0.1:
+                raise AssertionError(f"Unexpected analysis of {name}: {decoded}")
+            period = 60 / decoded["tempo_bpm"]
+            if abs((decoded["grid_offset_seconds"] - 0.2 + period / 2) % period - period / 2) > 0.05:
+                raise AssertionError(f"Beat phase of {name} is off: {decoded['grid_offset_seconds']}")
+
+        # Unreadable sources must fail with a plain message rather than a traceback.
+        for name in ("clip.m4a", "corrupt.wav"):
+            (work_dir / name).write_bytes(b"\0" * 4096)
+            result = run("analyze", "--audio", str(work_dir / name), "--output", "unused.json", expect_failure=True)
+            if "OpenBeat reads audio files" not in result.stderr or "Traceback" in result.stderr:
+                raise AssertionError(f"Unclear error for {name}: {result.stderr}")
+        return analysis
 
 
 def main() -> int:

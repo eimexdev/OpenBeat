@@ -1,0 +1,7 @@
+engine,seconds,cache,wall_s,peak_kib,bpm,raw,grid,seam_errors
+neural,15,miss,0.68,175988,120.01,30,30,0
+neural,15,hit,0.12,59008,120.01,30,30,0
+neural,180,miss,3.35,263104,120.0,360,360,0
+neural,180,hit,0.14,59004,120.0,360,360,0
+neural,600,miss,10.56,265860,120.0,1200,1200,0
+neural,600,hit,0.15,59520,120.0,1200,1200,0

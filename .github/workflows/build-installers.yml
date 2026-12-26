@@ -128,14 +128,26 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: |
-          built="$(lipo -archs dist/openbeat)"
+          built="$(lipo -archs dist/openbeat/openbeat)"
           if [[ "$built" != "$ARCH" ]]; then
             echo "::error::Built a runtime for $built instead of $ARCH."
             exit 1
           fi
 
-      - name: Verify bundled runtime with real audio
-        run: python scripts/smoke_test_runtime.py dist/openbeat
+      - name: Verify staged runtime with real audio
+        run: |
+          python - <<'PYTHON'
+          from pathlib import Path
+          from scripts.build_installers import build_payload, restrict_modes
+          stage = Path("dist/staged")
+          build_payload(stage, Path("dist/openbeat/openbeat"), "macos")
+          restrict_modes(stage)
+          PYTHON
+          python scripts/smoke_test_runtime.py dist/staged/Modules/OpenBeat/bin/openbeat
+
+      # GitHub artifact zips do not preserve library symlinks and executable modes.
+      - name: Pack the complete runtime
+        run: COPYFILE_DISABLE=1 tar -cf dist/runtime.tar -C dist/openbeat openbeat _internal
 
       # Release publishes every artifact named with artifact_prefix, so the
       # runtimes, which only the package job uses, are named without it.
@@ -143,7 +155,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: openbeat-macos-runtime-${{ matrix.arch }}
-          path: dist/openbeat
+          path: dist/runtime.tar
           retention-days: 1
           overwrite: true
           if-no-files-found: error
@@ -193,6 +205,14 @@ jobs:
         with:
           pattern: openbeat-macos-runtime-*
           path: dist/runtimes
+
+      - name: Restore runtime libraries and permissions
+        run: |
+          for arch in arm64 x86_64; do
+            folder="dist/runtimes/openbeat-macos-runtime-$arch"
+            tar -xf "$folder/runtime.tar" -C "$folder"
+            test -d "$folder/_internal"
+          done
 
       - name: Build installer package
         run: >-

@@ -33,6 +33,20 @@ Available actions:
 
 Each action is available in both `Quantized` and `Raw Beats` variants.
 
+For a first edit, try **Create Timeline Markers (Raw Beats)**. Pulse follows changes in the performance. Quantized actions fit a single tempo and extend it across the source, including rests.
+
+## Command line
+
+The installer includes the command line tool with the Resolve scripts. See [installed paths](docs/install.md#command-line). To use it independently with Python 3.11 or later, run `python -m pip install .` from the repository root in a virtual environment.
+
+```sh
+openbeat analyze --audio song.wav
+openbeat analyze --audio song.wav --also second.mp4 --output beats.json
+openbeat click-track --audio song.wav --mode raw --output clicks.wav
+```
+
+Analysis prints JSON. A single file returns an object with `raw_beats` and `quantized_beats` in seconds. Adding `--also` returns an array in input order and reuses the detector. See [CLI options and optional NVIDIA acceleration](docs/development.md#beat-detection).
+
 ## Current Status
 
 - OpenBeat runs as menu scripts under `Workspace > Scripts > OpenBeat`
@@ -43,6 +57,7 @@ Each action is available in both `Quantized` and `Raw Beats` variants.
 
 ## Docs
 
+- [Beat detection benchmarks and methodology](benchmarks/stack/README.md)
 - [Install guide](docs/install.md)
 - [User guide](docs/guide.md)
 - [Development notes](docs/development.md)

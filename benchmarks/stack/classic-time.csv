@@ -1,0 +1,7 @@
+engine,seconds,cache,wall_s,peak_kib,bpm,raw,grid,seam_errors
+classic,15,miss,3.35,316056,120.011,30,30,0
+classic,15,hit,0.12,58868,120.011,30,30,0
+classic,180,miss,3.57,449216,120.001,360,360,0
+classic,180,hit,0.14,59168,120.001,360,360,0
+classic,600,miss,4.54,827500,120.0,1200,1200,0
+classic,600,hit,0.12,59180,120.0,1200,1200,0

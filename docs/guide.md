@@ -19,6 +19,10 @@ For a video file, OpenBeat analyzes its first audio track. The installers includ
 
 ## Choose A Mode
 
+Start with **Create Timeline Markers (Raw Beats)**. Pulse is the default detector for all actions. FFmpeg decodes compressed and video sources. Pulse looks for repeated changes in bass and broadband energy and follows the phase of the beat. Raw markers can drift with a performance. Quantized markers follow one fitted grid through the entire file, even across silence.
+
+If OpenBeat reports no reliable pulse, try a longer passage with a clearer rhythm. Very short clips, sustained sounds and heavily compressed mixes can be difficult. A detector can also pick a half-time or double-time pulse. Check the first few markers and any tempo changes before cutting.
+
 | Mode | Best for | Tradeoff |
 | --- | --- | --- |
 | `Quantized` | Music with a stable tempo, click-based edits, and clean marker spacing | Less faithful when the performance drifts or changes tempo |
