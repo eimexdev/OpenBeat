@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenBeat CPU benchmarks</title>
+<style>
+body{margin:0;color:var(--foreground,inherit);font:14px var(--font-sans,system-ui)}
+select{color:inherit;background:var(--card,transparent);border:1px solid var(--border,#888);padding:7px;border-radius:6px;max-width:100%;margin:0 4px 5px 0}
+main{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:16px 12px;margin:16px 0;align-items:center;font-variant-numeric:tabular-nums}
+span{display:block;background:var(--secondary,#ddd);margin-right:36px;position:relative;height:12px;border-radius:2px}
+i{display:block;background:var(--chart-1,#6289aa);height:100%;border-radius:2px}
+i.pulse{background:var(--chart-2,#248372)}i.neural{background:var(--chart-3,#9a68c4)}
+b{position:absolute;left:calc(100% + 5px);top:-3px}
+p{margin-bottom:0;color:var(--muted-foreground,inherit);line-height:1.5;font-size:13px}
+@media(max-width:440px){main{font-size:12px;gap:13px 7px}span{margin-right:30px}}
+</style></head><body>
+<select aria-label="Recording group" id="group"><option value="unseen">24 loops from new creators</option><option value="mixed">12 new mixed loops</option><option value="kit">12 new percussion loops</option><option value="loops">32 earlier percussion loops</option><option value="ishizaka">39 piano excerpts</option></select>
+<select aria-label="Timing tolerance" id="tol"><option>±1 frame at 30 fps</option><option>Exact frame at 30 fps</option><option>±20 milliseconds</option><option>±70 milliseconds</option></select>
+<main aria-live="polite"></main>
+<p>Beat F1 averages the selected clips on a 0–100 scale. Time and peak RAM are medians from three uncached CLI runs on the same three-minute piano recording, using a Linux CPU.</p>
+<script>
+const data={"unseen": {"classic": [52.7, 7.0, 6.7, 61.0], "pulse": [66.6, 51.1, 58.5, 68.1], "neural": [72.2, 56.7, 63.2, 74.8]}, "mixed": {"classic": [43.8, 3.6, 3.8, 52.1], "pulse": [69.1, 50.2, 58.8, 70.5], "neural": [74.7, 55.2, 59.1, 79.0]}, "kit": {"classic": [61.6, 10.5, 9.5, 69.8], "pulse": [64.1, 52.0, 58.2, 65.7], "neural": [69.8, 58.3, 67.2, 70.7]}, "loops": {"classic": [40.4, 4.7, 4.2, 45.8], "pulse": [67.4, 54.4, 64.1, 67.6], "neural": [67.7, 59.1, 66.0, 69.0]}, "ishizaka": {"classic": [41.6, 9.5, 10.3, 58.7], "pulse": [73.8, 36.9, 42.0, 81.1], "neural": [64.3, 33.0, 39.4, 70.4]}, "classic": [3.48, 439], "pulse": [0.43, 82], "neural": [3.37, 255]},g=document.querySelector('#group'),t=document.querySelector('#tol');
+function draw(){let s='<strong>Engine</strong><strong>Beat F1</strong><strong>Time</strong><strong>RAM</strong>';
+for(let name of ['Classic','Pulse','Neural']){let k=name.toLowerCase(),v=data[g.value][k][t.selectedIndex];
+s+='<strong>'+name+'</strong><span><i class="'+k+'" style="width:'+v+'%"></i><b>'+v.toFixed(1)+'</b></span><div>'+data[k][0].toFixed(2)+' s</div><div>'+data[k][1]+' MiB</div>'}
+document.querySelector('main').innerHTML=s}
+g.onchange=t.onchange=draw;draw()
+</script></body></html>

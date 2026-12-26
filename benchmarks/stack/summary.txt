@@ -1,0 +1,18 @@
+unseen classic 52.7 7.0 6.7 61.0
+unseen pulse 66.6 51.1 58.5 68.1
+unseen neural 72.2 56.7 63.2 74.8
+mixed classic 43.8 3.6 3.8 52.1
+mixed pulse 69.1 50.2 58.8 70.5
+mixed neural 74.7 55.2 59.1 79.0
+kit classic 61.6 10.5 9.5 69.8
+kit pulse 64.1 52.0 58.2 65.7
+kit neural 69.8 58.3 67.2 70.7
+loops classic 40.4 4.7 4.2 45.8
+loops pulse 67.4 54.4 64.1 67.6
+loops neural 67.7 59.1 66.0 69.0
+ishizaka classic 41.6 9.5 10.3 58.7
+ishizaka pulse 73.8 36.9 42.0 81.1
+ishizaka neural 64.3 33.0 39.4 70.4
+full classic 36.9 8.1 35.1
+full pulse 67.2 32.9 62.7
+full neural 59.6 28.8 55.6

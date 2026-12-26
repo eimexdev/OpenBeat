@@ -1,8 +1,8 @@
-# Beat This! small0 CPU export
+# Beat This! small0 export
 
 [Export script](export_model.py) · [Runtime](../../openbeat/ort_beats.py) · [Timing](results.csv) · [Parity](parity.csv) · [Exploratory runs](sweep.csv)
 
-The exporter converts the [Beat This! small0 checkpoint](https://github.com/CPJKU/beat_this) to a 9,128,231-byte model in the tested environment. It traces a batch of one and dynamic time. It uses ONNX Runtime's CPU MultiHeadAttention and interleaved RotaryEmbedding operators, so an arbitrary ONNX backend may fail to load the model. The filter bank travels as model metadata. The inference path uses NumPy 2 FFT and no Torch imports. The export does require Torch.
+The exporter converts the [Beat This! small0 checkpoint](https://github.com/CPJKU/beat_this) to a 9,128,231-byte model in the tested environment. It traces a batch of one and dynamic time. It uses ONNX Runtime's MultiHeadAttention and interleaved RotaryEmbedding operators, so an arbitrary ONNX backend may fail to load the model. The filter bank travels as model metadata. The inference path uses NumPy 2 FFT and no Torch imports. The export does require Torch.
 
 Treat model files like code and use trusted sources. The initial export downloads the official checkpoint via beat-this. The tested small0 checkpoint had SHA-256 `6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b`. Weights are excluded from the repository. Check upstream terms before redistribution.
 
@@ -24,6 +24,12 @@ done
 ```
 
 The legacy TorchScript exporter warns about shape tracing. We hold batch size and number of heads fixed and check multiple time lengths. Export checks beat logits on random spectrograms at 46, 132, 429 and 812 frames. The parity run checks both logit streams and exact peak times on seven synthetic pulse signals, including the first window boundary. The largest observed absolute logit discrepancy was 0.000031. Beat and downbeat positions agreed exactly. This tests conversion fidelity. The simple generated bursts can produce sparse or missed detections and do not establish musical accuracy.
+
+## NVIDIA verification
+
+Use a fresh runtime environment with `python -m pip install '.[cuda]'` from the repository root. Run `python benchmarks/onnx/check_cuda.py path/to/small0.onnx` on the exported model. The check compares logits and exact peak times across 13 generated signals, including durations around the 1,100-frame window boundaries. It times nine warmed calls for each backend. The model can abstain or miss clicks, so this tests numerical agreement and speed only.
+
+On a Windows RTX 3080 Ti (12 GB, driver 610.88) with a Ryzen 7 5800X, the initial profile recorded 1,557 CUDA kernel events, including matrix multiplications, rotary embeddings, attention and convolutions. ORT also used CPU kernels. ONNX Runtime GPU 1.32.0 used CUDA runtime 13.5.76 and cuDNN 9.29.0.40. The runtime preloads the NVIDIA wheel libraries for Windows and disables TF32. With TF32 enabled one downbeat crossed the detection threshold at 44.02 seconds. FP32 matched all 13 probes with a maximum absolute logit difference below 0.000023. The first FP32 trial measured 45 ms on GPU and 732 ms on CPU for a 45-second signal after warmup. These numbers exclude model loading, process startup and audio decoding.
 
 ## CPU measurements
 

@@ -1,0 +1,49 @@
+max feature errors {'base': 0, 'chunk': 0, 'blood': 1.1920928955078125e-07, 'blood-window': 1.1920928955078125e-07, 'chunk-fftw': 2.384185791015625e-07, 'blood-fftw': 2.384185791015625e-07, 'blood-window-fftw': 2.384185791015625e-07}
+24 base 128 13.149
+24 chunk 32 13.238
+24 chunk 128 9.483
+24 chunk 512 11.492
+24 blood 32 10.235
+24 blood 128 8.613
+24 blood 512 7.891
+24 blood-window 32 9.106
+24 blood-window 128 7.67
+24 blood-window 512 7.421
+24 chunk-fftw 32 11.473
+24 chunk-fftw 128 10.309
+24 chunk-fftw 512 10.595
+24 blood-fftw 32 9.532
+24 blood-fftw 128 8.482
+24 blood-fftw 512 8.782
+24 blood-window-fftw 32 9.17
+24 blood-window-fftw 128 7.329
+24 blood-window-fftw 512 7.784
+180 base 128 101.444
+180 chunk 32 82.065
+180 chunk 128 63.644
+180 chunk 512 65.352
+180 blood 32 66.44
+180 blood 128 51.541
+180 blood 512 52.68
+180 blood-window 32 60.461
+180 blood-window 128 48.784
+180 blood-window 512 45.648
+180 chunk-fftw 32 76.519
+180 chunk-fftw 128 67.632
+180 chunk-fftw 512 65.256
+180 blood-fftw 32 63.292
+180 blood-fftw 128 54.7
+180 blood-fftw 512 56.676
+180 blood-window-fftw 32 61.939
+180 blood-window-fftw 128 55.227
+180 blood-window-fftw 512 50.796
+['base', '180', '512'] 0.113 328724
+['chunk', '180', '512'] 0.0671 90056
+['blood-window', '180', '512'] 0.0452 88068
+['base', '600', '512'] 0.4154 942064
+['chunk', '600', '512'] 0.1978 126044
+['blood-window', '600', '512'] 0.1516 124216
+cases 106 markers 5002
+('base', 128) median_ms 13.225 changed_cases []
+('chunk', 128) median_ms 10.643 changed_cases []
+('blood-window', 512) median_ms 8.084 changed_cases []
