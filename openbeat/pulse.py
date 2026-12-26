@@ -7,13 +7,16 @@ from numpy.fft import irfft, rfft
 HARMONICS = ((1, 0.8), (2, 1.0), (4, 0.7), (8, 0.3), (0.5, 0.75), (0.25, 0.45))
 
 
-def onset(x, sr, size=1024, hop=128):
+def onset(x, sr, size=1024, hop=128, *, backend=None):
     # Batch FFTs to bound the largest spectral workspace.
     win = np.hanning(size).astype(np.float32)
+    split = max(1, round(size * 210 / sr))
+    if backend is not None:
+        curves = backend(x, win, hop, split)
+        return curves / (curves.mean(axis=1, keepdims=True) + 1e-7)
     frames = np.lib.stride_tricks.sliding_window_view(x, size)[::hop]
     bass = []
     full = []
-    split = max(1, round(size * 210 / sr))
     for i in range(0, len(frames) - 2, 256):
         a = np.abs(rfft(frames[i : i + 258] * win))
         np.log1p(a * 10, out=a)
@@ -131,7 +134,7 @@ def _isolated_attacks(magnitude, peak, sr):
     return (starts / sr).tolist()
 
 
-def detect(samples, sr=22050):
+def detect(samples, sr=22050, *, backend=None):
     """Return beat locations in seconds for mono audio.
 
     Tuned for 22050 Hz. Unsupported sources should be downmixed upstream.
@@ -154,7 +157,7 @@ def detect(samples, sr=22050):
     isolated = _isolated_attacks(magnitude, peak, 22050)
     if isolated is not None:
         return isolated
-    features = onset(x, 22050, 512, 256)
+    features = onset(x, 22050, 512, 256, backend=backend)
     # Stationary noise has little variation in normalized spectral flux.
     bass, total = features
     if np.std(total + 0.5 * bass) < 0.6:

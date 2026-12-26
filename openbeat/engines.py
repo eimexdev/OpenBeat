@@ -77,6 +77,14 @@ class Detector:
     def __init__(self, engine: str, model: str | None = None, *, device: str = "auto"):
         if engine not in ("pulse", "neural"):
             raise ValueError(f"Unknown detector: {engine}")
+        if device not in ("auto", "cpu", "cuda", "metal") or (
+            engine == "neural" and device == "metal"
+        ):
+            raise AudioInputError(f"Unsupported device for {engine}: {device}")
+        if engine == "pulse" and device == "cpu":
+            device = (
+                "auto"  # Pulse auto and cpu share the same implementation and cache.
+            )
         self.engine = engine
         self.device = device
         self.model = Path(model).expanduser() if model else None
@@ -96,7 +104,14 @@ class Detector:
             if self.engine == "pulse":
                 from openbeat.pulse import detect
 
-                self.backend = detect
+                if self.device == "auto":
+                    self.backend = detect
+                else:
+                    from functools import partial
+
+                    from openbeat.pulse_gpu import get_backend
+
+                    self.backend = partial(detect, backend=get_backend(self.device))
             else:
                 from openbeat.ort_beats import OrtBeats
 
