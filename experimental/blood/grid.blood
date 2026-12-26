@@ -1,0 +1,129 @@
+namespace openbeat
+
+priv fn grid_median(mut values: Vec<f64>) -> f64 {
+    values.sort_unstable_by { a, b =>
+        if a < b { .Less } else if a > b { .Greater } else { .Equal }
+    }
+    let mid = values.len() / 2
+    if values.len() % 2 == 0 { (values[mid - 1] + values[mid]) * 0.5 } else { values[mid] }
+}
+
+/// Use integer beat numbers to preserve missed detections. Refit after rejecting
+/// timing outliers with the same median absolute deviation rule as estimate_grid.
+priv fn grid_fit(times: [f64]) -> (f64, f64) {
+    let n = times.len()
+    if n == 0 { return (120.0, 0.0) }
+    let work = Vec.with_capacity<f64>(n)
+    for i in 0..n {
+        if !times[i].is_finite() || times[i] < 0.0 { return (0.0, 0.0) }
+        if i > 0 {
+            if times[i] <= times[i - 1] { return (0.0, 0.0) }
+            work.push(times[i] - times[i - 1])
+        }
+    }
+    if n == 1 { return (120.0, times[0]) }
+    let seed = grid_median(mut work)
+    let numbers = Vec.filled<f64>(n, 0.0)
+    for i in 1..n {
+        let steps = ((times[i] - times[i - 1]) / seed).round_ties_even()
+        numbers[i] = numbers[i - 1] + steps.max(1.0)
+    }
+
+    let keep = Vec.filled<bool>(n, true)
+    let count = n
+    let period = seed
+    let offset = times[0]
+    for _ in 0..5 {
+        let x: f64 = 0.0
+        let y: f64 = 0.0
+        for i in 0..n {
+            if keep[i] {
+                x += numbers[i]
+                y += times[i]
+            }
+        }
+        x /= count.to_f64()
+        y /= count.to_f64()
+        let xy: f64 = 0.0
+        let xx: f64 = 0.0
+        for i in 0..n {
+            if keep[i] {
+                let dx = numbers[i] - x
+                xy += dx * (times[i] - y)
+                xx += dx * dx
+            }
+        }
+        period = xy / xx
+        if !period.is_finite() || period <= 0.0 { return (0.0, 0.0) }
+        work.clear()
+        for i in 0..n {
+            if keep[i] { work.push(times[i] - numbers[i] * period) }
+        }
+        offset = grid_median(mut work)
+        work.clear()
+        for i in 0..n { work.push(times[i] - (offset + numbers[i] * period)) }
+        let center = grid_median(mut work)
+        for i in 0..n { work[i] = (work[i] - center).abs() }
+        let threshold = (4.0 * 1.4826 * grid_median(mut work)).max(0.03)
+        count = 0
+        let changed = false
+        for i in 0..n {
+            let residual = times[i] - (offset + numbers[i] * period)
+            let include = (residual - center).abs() <= threshold
+            if include { count += 1 }
+            if keep[i] != include { changed = true }
+            keep[i] = include
+        }
+        if count < 2 || !changed { break }
+    }
+    let phase = offset.rem_euclid(period)
+    if (phase - period).abs() <= 1e-9 * period.max(1.0) { phase = 0.0 }
+    (60.0 / period, phase)
+}
+
+/// Returns BPM, phase in seconds and the full grid through duration.
+/// A zero BPM signals invalid beat timestamps.
+pub fn grid(times: [f64], duration: f64) -> (f64, f64, Vec<f64>) {
+    let (bpm, offset) = grid_fit(times)
+    let beats: Vec<f64> = []
+    if bpm <= 0.0 || !bpm.is_finite() || !duration.is_finite() { return (0.0, 0.0, beats) }
+    let period = 60.0 / bpm
+    let current = offset
+    while current <= duration {
+        beats.push(current)
+        current += period
+    }
+    (bpm, offset, beats)
+}
+
+test "grid preserves fractional tempo across dropped beats and an outlier" {
+    let times: Vec<f64> = []
+    for i in 0..360 {
+        if i % 7 != 3 {
+            let jitter: f64 = if i == 20 { 0.08 } else { 0.0 }
+            times.push(0.2 + i.to_f64() * (60.0 / 120.5) + jitter)
+        }
+    }
+    let (bpm, offset, beats) = grid(times, 180.0)
+    assert (bpm - 120.5).abs() < 1e-8
+    assert (offset - 0.2).abs() < 1e-8
+    assert (beats[359] - (0.2 + 359.0 * 60.0 / 120.5)).abs() < 1e-8
+}
+
+test "grid handles sparse detections and rejects invalid timings" {
+    let times: Vec<f64> = []
+    assert grid(times, 1.0).2.len() == 3
+    times.push(0.25)
+    assert grid(times, 1.25).2[2] == 1.25
+    times.push(0.25)
+    assert grid(times, 1.0).0 == 0.0
+    times[1] = 0.1
+    assert grid(times, 1.0).0 == 0.0
+    times[1] = std.f64.NAN
+    assert grid(times, 1.0).0 == 0.0
+    times[1] = std.f64.INFINITY
+    assert grid(times, 1.0).0 == 0.0
+    times[0] = -0.1
+    times[1] = 0.1
+    assert grid(times, 1.0).0 == 0.0
+}

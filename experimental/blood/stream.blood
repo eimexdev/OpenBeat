@@ -1,0 +1,147 @@
+namespace openbeat
+
+priv const STREAM_RATE: u64 = 22050
+priv const STREAM_BLOCK: u64 = 45 * STREAM_RATE
+priv const STREAM_CONTEXT: u64 = 2 * STREAM_RATE
+
+// Keep the file name in a single argv entry, even for spaces and leading dashes.
+// FFmpeg rebases to the container start. first_pts pads delayed audio and async
+// inserts silence or trims overlap on subsequent timestamp discontinuities.
+priv fn stream_command(path: str) -> std.sys.RawCommand {
+    let args: Vec<str> = [
+        "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+        "-i", "file:$path", "-map", "0:a:0", "-af",
+        "aresample=22050:async=1:min_hard_comp=0.001:first_pts=0",
+        "-ac", "1", "-f", "f32le", "pipe:1",
+    ]
+    let argv: Vec<std.bytes.Bytes> = []
+    for arg in args {
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(arg)
+        argv.push(move bytes)
+    }
+    std.sys.RawCommand.new(move argv)
+}
+
+priv fn stream_percentile(sorted: [u64], fraction: f64) -> f64 {
+    let x = (sorted.len() - 1).to_f64() * fraction
+    let lo = std.f64.from_bits(sorted[x.floor().to_u64()])
+    let hi = std.f64.from_bits(sorted[x.ceil().to_u64()])
+    lo + (hi - lo) * (x - x.floor())
+}
+
+// Reject silence and stationary noise using the distribution of 20 ms energies.
+priv fn stream_active(samples: [f32]) -> bool {
+    let count = samples.len() / 441
+    if count < 25 { return false }
+    let energies: Vec<u64> = Vec.with_capacity(count)
+    for i in 0..count {
+        let sum = 0.0
+        for j in (i * 441)..((i + 1) * 441) {
+            let sample = samples[j].to_f64()
+            sum += sample * sample
+        }
+        // Nonnegative doubles sort in the same order as their unsigned bits.
+        energies.push((sum / 441.0).to_bits())
+    }
+    energies.sort_u64()
+    let low = stream_percentile(energies.view_of(), 0.05)
+    let high = if low == 0.0 {
+        std.f64.from_bits(energies[count - 1])
+    } else {
+        stream_percentile(energies.view_of(), 0.99)
+    }
+    high > 0.000000000001 && high > 1.5 * low
+}
+
+priv fn stream_audible(samples: [f32], center: u64) -> bool {
+    let radius = STREAM_RATE / 10
+    let end = std.num.min(samples.len(), center + radius)
+    for i in center.saturating_sub(radius)..end {
+        if samples[i] != 0.0 { return true }
+    }
+    false
+}
+
+priv fn stream_emit(samples: [f32], position: u64, left: u64, end: u64, mut beats: Vec<f64>) {
+    if !stream_active(samples[left..end]) { return }
+    for time in detect(samples) {
+        let center = (time * STREAM_RATE.to_f64()).round_ties_even()
+        if !center.is_finite() || center < left.to_f64() || center >= end.to_f64() { continue }
+        let index = center.to_u64()
+        if !stream_audible(samples, index) { continue }
+        let t = (position + index - left).to_f64() / STREAM_RATE.to_f64()
+        if beats.is_empty() || t - beats[beats.len() - 1] >= 0.12 {
+            beats.push(t)
+        }
+    }
+}
+
+priv fn stream_decode(mut child: std.sys.ReadPipeChild) -> (Vec<f64>, f64)
+    needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let bytes = std.bytes.Bytes.with_capacity(65536)
+    let signal: Vec<f32> = Vec.with_capacity(STREAM_BLOCK + 2 * STREAM_CONTEXT)
+    let beats: Vec<f64> = []
+    let left: u64 = 0
+    let position: u64 = 0
+    while child.read_some(mut bytes)? > 0 {
+        let complete = bytes.len() / 4 * 4
+        let raw = bytes.view_of()
+        for i in 0..(complete / 4) {
+            let x = std.f32.from_bits(std.bytes.load_u32_le(raw, i * 4))
+            if !x.is_finite() { fail std.Malformed { at: position + signal.len() - left } }
+            signal.push(x)
+            if signal.len() == left + STREAM_BLOCK + STREAM_CONTEXT {
+                // Only the inner 45 seconds belong to this pass. Retain the
+                // two seconds on each side of the seam for the next window.
+                let end = left + STREAM_BLOCK
+                stream_emit(signal.view_of(), position, left, end, mut beats)
+                signal.copy_within(0, end - STREAM_CONTEXT, 2 * STREAM_CONTEXT)
+                signal.truncate(2 * STREAM_CONTEXT)
+                position += STREAM_BLOCK
+                left = STREAM_CONTEXT
+            }
+        }
+        // Pipe reads may split a float at any byte.
+        let pending = bytes.len() - complete
+        if pending == 0 {
+            bytes.clear()
+        } else if complete >= pending {
+            bytes.copy_within(0, complete, pending)
+            bytes.truncate(pending)
+        }
+    }
+    // A tail shorter than the right context belongs to this final window.
+    let length = position + signal.len() - left
+    if length == 0 || !bytes.is_empty() { fail std.Malformed { at: length } }
+    stream_emit(signal.view_of(), position, left, signal.len(), mut beats)
+    (move beats, length.to_f64() / STREAM_RATE.to_f64())
+}
+
+pub fn track(path: str) -> (Vec<f64>, f64)
+    needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let child = std.sys.spawn_stdout_raw(stream_command(path), std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true,
+    })?
+    let result = stream_decode(mut child) catch {
+        e => {
+            child.abort()
+            fail e
+        },
+    }
+    let status = child.close()?
+    if !(status is .Code { code: 0 }) { fail std.Malformed { at: 0 } }
+    result
+}
+
+test "Gate stationary energy and discard events inside silence" {
+    let samples: Vec<f32> = []
+    for _ in 0..STREAM_RATE { samples.push(0.5) }
+    assert !stream_active(samples.view_of())
+    for x in mut samples { x = 0.0 }
+    assert !stream_active(samples.view_of())
+    samples[0] = 1.0
+    assert stream_active(samples.view_of())
+    assert stream_audible(samples.view_of(), 0)
+    assert !stream_audible(samples.view_of(), STREAM_RATE / 2)
+}

@@ -1,0 +1,215 @@
+namespace openbeat
+
+@derive(Copy)
+pub struct Wav {
+    pub rate: u64
+    pub count: u64
+    priv offset: u64
+    priv stride: u64
+    priv stereo: bool
+    priv floating: bool
+}
+
+/// Recognize simple little-endian WAVE only. Unsupported layouts and inconsistent
+/// lengths are left to FFmpeg. Walk chunk headers without loading their contents.
+pub fn wav_info(fd: std.os.Fd, length: u64) -> Option<Wav>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if length < 44 || length > std.u32.MAX.to_u64() + 8 { return .None }
+    let header = std.sys.Fs.read_exact_at(fd, 0, 12)?
+    let riff = header.view_of()
+    if !std.bytes.eq(riff[0..4], "RIFF") || !std.bytes.eq(riff[8..12], "WAVE") {
+        return .None
+    }
+    if std.bytes.load_u32_le(riff, 4).to_u64() != length - 8 { return .None }
+
+    let at: u64 = 12
+    let rate: u64 = 0
+    let stride: u64 = 0
+    let stereo = false
+    let floating = false
+    let offset: u64 = 0
+    let frames: u64 = 0
+    let fact: Option<u64> = .None
+    // Bound probing work even if metadata contains millions of empty chunks.
+    for _ in 0..128 {
+        if at == length { break }
+        if length - at < 8 { return .None }
+        let chunk = std.sys.Fs.read_exact_at(fd, at, 8)?
+        let tag = chunk.view_of()[0..4]
+        let size = std.bytes.load_u32_le(chunk.view_of(), 4).to_u64()
+        at += 8
+        let padded = size + size % 2
+        if padded > length - at { return .None }
+        if std.bytes.eq(tag, "fmt ") {
+            if rate != 0 || (size != 16 && size != 18) { return .None }
+            let fmt = std.sys.Fs.read_exact_at(fd, at, size)?
+            let raw = fmt.view_of()
+            if size == 18 && std.bytes.load_u16_le(raw, 16) != 0 { return .None }
+            let format = std.bytes.load_u16_le(raw, 0)
+            let channels = std.bytes.load_u16_le(raw, 2).to_u64()
+            rate = std.bytes.load_u32_le(raw, 4).to_u64()
+            let byte_rate = std.bytes.load_u32_le(raw, 8).to_u64()
+            stride = std.bytes.load_u16_le(raw, 12).to_u64()
+            let bits = std.bytes.load_u16_le(raw, 14).to_u64()
+            if !((format == 1 && bits == 16) || (format == 3 && bits == 32)) {
+                return .None
+            }
+            if channels != 1 && channels != 2 { return .None }
+            if rate != 22050 && rate != 44100 && rate != 48000 { return .None }
+            if stride != channels * (bits / 8) || byte_rate != rate * stride { return .None }
+            floating = format == 3
+            stereo = channels == 2
+        } else if std.bytes.eq(tag, "fact") {
+            if size != 4 || fact is .Some(_) { return .None }
+            let data = std.sys.Fs.read_exact_at(fd, at, 4)?
+            fact = .Some(std.bytes.load_u32_le(data.view_of(), 0).to_u64())
+        } else if std.bytes.eq(tag, "data") {
+            if stride == 0 || offset != 0 || size == 0 || size % stride != 0 { return .None }
+            offset = at
+            frames = size / stride
+        }
+        at += padded
+    }
+    if offset == 0 || at != length { return .None }
+    if fact is .Some(n) {
+        if n != frames { return .None }
+    }
+    .Some(Wav { rate, count: frames, offset, stride, stereo, floating })
+}
+
+priv fn wav_pcm(raw: [u8], at: u64) -> f32 {
+    let sample = std.bytes.load_u16_le(raw, at).to_i16()
+    sample.to_f32() / 32768.0
+}
+
+priv fn wav_float(raw: [u8], at: u64) -> f32 {
+    std.f32.from_bits(std.bytes.load_u32_le(raw, at))
+}
+
+/// Read a window in source frames. Only the mono result scales with the window,
+/// regardless of the input's channel count and container size.
+pub fn wav_read(fd: std.os.Fd, w: Wav, start: u64, count: u64) -> Vec<f32>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if start > w.count || count > w.count - start { fail std.Malformed { at: start } }
+    let out = Vec.with_capacity<f32>(count)
+    while out.len() < count {
+        let n = std.num.min(count - out.len(), 32768)
+        let offset = w.offset + (start + out.len()) * w.stride
+        let bytes = std.sys.Fs.read_exact_at(fd, offset, n * w.stride)?
+        let raw = bytes.view_of()
+        if w.floating {
+            for i in 0..n {
+                let at = i * w.stride
+                let sample = wav_float(raw, at)
+                if w.stereo { sample = 0.5 * sample + 0.5 * wav_float(raw, at + 4) }
+                if !sample.is_finite() { fail std.Malformed { at: start + out.len() } }
+                out.push(sample)
+            }
+        } else if w.stereo {
+            for i in 0..n {
+                out.push(0.5 * (wav_pcm(raw, i * 4) + wav_pcm(raw, i * 4 + 2)))
+            }
+        } else {
+            for i in 0..n { out.push(wav_pcm(raw, i * 2)) }
+        }
+    }
+    out
+}
+
+priv fn wav_fixture(floating: bool, stereo: bool, rate: u32, frames: u32) -> std.bytes.Bytes {
+    let channels: u16 = if stereo { 2 } else { 1 }
+    let bits: u16 = if floating { 32 } else { 16 }
+    let stride = channels * (bits / 8)
+    let size = frames * stride.to_u32()
+    let wav = std.bytes.Bytes.new()
+    wav.push_str("RIFF")
+    wav.push_u32_le(0)
+    wav.push_str("WAVEJUNK")
+    wav.push_u32_le(1)
+    wav.push_u16_le(1)
+    wav.push_str("fmt ")
+    wav.push_u32_le(if floating { 18 } else { 16 })
+    wav.push_u16_le(if floating { 3 } else { 1 })
+    wav.push_u16_le(channels)
+    wav.push_u32_le(rate)
+    wav.push_u32_le(rate * stride.to_u32())
+    wav.push_u16_le(stride)
+    wav.push_u16_le(bits)
+    if floating {
+        wav.push_u16_le(0)
+        wav.push_str("fact")
+        wav.push_u32_le(4)
+        wav.push_u32_le(frames)
+    }
+    wav.push_str("data")
+    wav.push_u32_le(size)
+    wav.resize(wav.len() + size.to_u64(), 0)
+    wav.put_u32_le(4, wav.len().to_u32() - 8)
+    wav
+}
+
+test "WAV reads signed PCM windows across I/O blocks and averages stereo" {
+    provide { std.sys.MemFs } {
+        let data = wav_fixture(false, true, 48000, 32770)
+        let n = data.len()
+        data.put_u16_le(n - 4, 32768)
+        data.put_u16_le(n - 2, 16384)
+        std.sys.Fs.write("/pcm", data.into_vec())?
+        let fd = std.sys.Fs.open("/pcm", .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let .Some(w) = wav_info(fd, n)? else { assert false; return }
+        assert w.rate == 48000 && w.count == 32770
+        let signal = wav_read(fd, w, 1, 32769)?
+        assert signal.len() == 32769 && signal[0] == 0.0
+        assert signal[32768] == -0.25
+        assert wav_read(fd, w, w.count, 0)?.is_empty()
+        let rejected = try {
+            let _ = wav_read(fd, w, w.count, 1)?
+            false
+        } catch {
+            std.Malformed { .. } => true
+            _ => ?
+        }
+        assert rejected
+    }
+}
+
+test "WAV validates float headers and rejects nonfinite samples on read" {
+    provide { std.sys.MemFs } {
+        let data = wav_fixture(true, false, 44100, 2)
+        let n = data.len()
+        data.put_u32_le(n - 8, 0x3f000000)
+        data.put_u32_le(n - 4, 0x7fc00000)
+        std.sys.Fs.write("/float", data.into_vec())?
+        let fd = std.sys.Fs.open("/float", .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let .Some(w) = wav_info(fd, n)? else { assert false; return }
+        assert w.rate == 44100 && w.count == 2
+        assert wav_read(fd, w, 0, 1)?[0] == 0.5
+        let rejected = try {
+            let _ = wav_read(fd, w, 1, 1)?
+            false
+        } catch {
+            std.Malformed { at } => at == 1
+            _ => ?
+        }
+        assert rejected
+    }
+}
+
+test "WAV defers unsupported formats and out-of-bounds chunks" {
+    provide { std.sys.MemFs } {
+        for bad in 0..4 {
+            let data = wav_fixture(false, false, 22050, 3)
+            let n = data.len()
+            if bad == 0 { data.put_u32_le(16, std.u32.MAX) }
+            if bad == 1 { data.put_u16_le(30, 6) }
+            if bad == 2 { data.put_u32_le(n - 10, 5) }
+            if bad == 3 { data.put_u32_le(4, n.to_u32()) }
+            std.sys.Fs.write("/invalid", data.into_vec())?
+            let fd = std.sys.Fs.open("/invalid", .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            assert wav_info(fd, n)? is .None
+        }
+    }
+}

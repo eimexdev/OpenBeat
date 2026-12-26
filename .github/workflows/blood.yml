@@ -1,0 +1,53 @@
+name: Experimental Blood helper
+
+on:
+  pull_request:
+    paths:
+      - experimental/blood/**
+      - .github/workflows/blood.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            archive: linux-x86_64
+            sha256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+          - os: macos-15
+            archive: macos-arm64
+            sha256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: experimental/blood
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Linux integration test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg lua5.1
+      - name: Verify and unpack Blood 0.0.23
+        run: |
+          archive="blood-0.0.23-${{ matrix.archive }}.tar.gz"
+          curl --retry 3 -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.23/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "${{ matrix.sha256 }}  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/toolchain"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/toolchain"
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Check and build native CLI
+        run: |
+          blood --version
+          blood check
+          blood lint
+          blood test --release
+          blood build --release -o openbeat-blood
+      - name: Test CLI and Resolve data formats
+        run: python3 smoke.py
